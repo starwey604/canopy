@@ -24,7 +24,7 @@ int main() try {
     window.present();
 
     auto theme = Gtk::IconTheme::get_for_display(window.get_display());
-    for (auto name : {"adapter", "bus", "motor", "diag", "estop"})
+    for (auto name : {"adapter", "bus", "motor", "diag", "disclosure", "estop"})
         CHECK(theme->has_icon(std::string("canopy-") + name + "-symbolic"));
     CHECK(g_resources_get_info("/org/wispcan/canopy/profiles/damiao_dm4310.json",
                                G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr, nullptr, nullptr));

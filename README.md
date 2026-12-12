@@ -1,14 +1,27 @@
 # Canopy
 
-A standalone GTKmm 4 and C++23 workbench for CAN and WispCAN FD. C1 adds a
-GTK-independent session API and wire-level demo. The GUI still opens offline;
-its counters and E-Stop are not yet connected to the session. The tests run
-without a USB adapter or motor.
+A standalone GTKmm 4 and C++23 workbench for CAN and WispCAN FD. Both the
+workbench and the tests can run without a USB adapter or motor.
+
+## Try the virtual workbench
+
+1. Open **未连接 · 选择适配器**, choose **Virtual WispCAN FD (Demo)** and
+   click **连接**. **总线** starts in ID aggregation. Right-click a row to
+   prepare a transmission, configure a periodic slot or prefill a binding.
+   Presets only fill fields; SET does not start a slot.
+2. In **设备**, bind a passively discovered DM4310. Click **使能** before
+   moving the target. **急停** stops all slots and disables bound motors.
+   Neither discovery nor reconnection issues motion commands.
+3. Click the health indicator to open **诊断与 OTA**. On the virtual Wisp,
+   choose **生成虚拟测试镜像** and **开始一键升级**. This stops CAN and
+   periodic TX. After the verified TEST boot, use **确认新固件** to keep it.
+4. Disconnect and choose **Virtual Generic gs_usb** to try host scheduling
+   without Wisp extensions.
 
 ## Prerequisites
 
 Use CMake 3.22+, Ninja, C11 and C++23 compilers, libusb-1.0, nlohmann_json
-and threads. GUI builds also need gtkmm-4.0, pkg-config and
+and threads. GUI builds also need gtkmm-4.0 (4.16+), pkg-config and
 `glib-compile-resources`.
 
 Use Wirelink and WLC **v1.0.0**. CMake looks for the Wirelink checkout at
@@ -35,8 +48,17 @@ ctest --test-dir build --output-on-failure
 ```
 
 For Clang, configure a fresh directory with `CC=clang CXX=clang++ cmake -S . -B build-clang -G Ninja`.
-The GTK test skips with code 77 if no display is available. To exercise it in CI,
-run `xvfb-run -a ctest --test-dir build --output-on-failure`.
+The GTK tests skip with code 77 without a display. Run them on Wayland/X11
+or use Broadway for a headless display. To capture the light/dark bus,
+motor cards and mid-upload OTA drawer as PNG files:
+
+```sh
+gtk4-broadwayd -a 127.0.0.1 :7 &
+server=$!
+GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 CANOPY_TEST_SCREENSHOT_DIR="$PWD/build/screens" \
+    ctest --test-dir build -R '^(ui|test_ui_workbench)$' --output-on-failure
+kill "$server"
+```
 
 ## Windows / vcpkg
 
@@ -66,7 +88,7 @@ ctest --test-dir build-headless --output-on-failure
 ```
 
 All three build options default to ON. Set `CANOPY_BUILD_UI_TESTS=OFF` to keep
-the GUI but omit its smoke test, or `CANOPY_BUILD_TESTS=OFF` to omit all tests.
+the GUI but omit its GTK tests, or `CANOPY_BUILD_TESTS=OFF` to omit all tests.
 
 ## Using the C1 backend
 
@@ -91,7 +113,9 @@ Check its return value and `snapshot().banner` for delivery failures.
 
 - **Monitoring:** `set_notify_callback()` runs on the worker at most every
   20 ms. Post a UI wakeup there and read `snapshot()` on the UI thread.
-  `trace()` reads the separate 50,000-frame ring. MCU transmissions have no
+  `trace()` reads the separate 50,000-frame ring. To read incrementally, call
+  `trace_since(previous.trace_sequence, current)` with snapshots from the same
+  `capture_epoch`; reset the cursor to zero after a clear or a new connection. MCU transmissions have no
   USB echo: their aggregate rows use per-slot completion deltas and the
   active mask, never synthetic trace frames. Bus load is an estimate.
 - **Scheduling:** `configure_slot()` stores a configuration but stops that

@@ -1,84 +1,29 @@
 #include "canopy/ui/main_window.h"
+#include "canopy/ui/bus_view.h"
+#include "canopy/ui/devices_view.h"
+#include "canopy/ui/diagnostics_panel.h"
 #include "canopy/version.h"
-
-#include <gtkmm/box.h>
-#include <gtkmm/button.h>
+#include "widgets.h"
 #include <gtkmm/headerbar.h>
 #include <gtkmm/icontheme.h>
-#include <gtkmm/image.h>
-#include <gtkmm/label.h>
 #include <gtkmm/settings.h>
-#include <gtkmm/stack.h>
 #include <gtkmm/stackswitcher.h>
 #include <gtkmm/stylecontext.h>
 #include <gtkmm/version.h>
-#include <string>
 
 namespace canopy::ui {
-namespace {
-
-Gtk::Image& icon(const char* name, int size) {
-    auto* image = Gtk::make_managed<Gtk::Image>();
-    image->set_from_icon_name(std::string("canopy-") + name + "-symbolic");
-    image->set_pixel_size(size);
-    return *image;
-}
-
-Gtk::Box& row(const char* symbol, const char* text) {
-    auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 7);
-    box->set_valign(Gtk::Align::CENTER);
-    box->append(icon(symbol, 18));
-    box->append(*Gtk::make_managed<Gtk::Label>(text));
-    return *box;
-}
-
-Gtk::Box& empty_page(const char* symbol, const char* title, const char* detail) {
-    auto* page = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
-    page->set_valign(Gtk::Align::CENTER);
-    page->set_halign(Gtk::Align::CENTER);
-    auto& image = icon(symbol, 32);
-    image.set_halign(Gtk::Align::CENTER);
-    image.add_css_class("canopy-illustration");
-    auto* heading = Gtk::make_managed<Gtk::Label>(title);
-    heading->add_css_class("canopy-heading");
-    auto* description = Gtk::make_managed<Gtk::Label>(detail);
-    description->add_css_class("canopy-muted");
-    page->append(image);
-    page->append(*heading);
-    page->append(*description);
-    return *page;
-}
-
-Gtk::Box& bus_page() {
-    auto* box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL);
-    auto* columns = Gtk::make_managed<Gtk::Box>();
-    columns->add_css_class("canopy-columns");
-    columns->add_css_class("canopy-muted");
-    for (auto name : {"CAN ID", "Source", "DLC", "Data (hex)", "Count", "Period (ms)"}) {
-        auto* label = Gtk::make_managed<Gtk::Label>(name);
-        label->set_xalign(0);
-        label->set_hexpand(true);
-        if (label->get_text() == "Data (hex)") label->set_width_chars(30);
-        columns->append(*label);
-    }
-    auto& empty = empty_page("bus", "No frames captured", "No CAN adapter connected");
-    empty.set_vexpand(true);
-    box->append(*columns);
-    box->append(empty);
-    return *box;
-}
-
-} // namespace
-
-MainWindow::MainWindow() {
+MainWindow::MainWindow(std::shared_ptr<CanopySession> session)
+    : session_(session ? std::move(session) : std::make_shared<CanopySession>()), popover_(*session_) {
     set_title("Canopy");
-    set_default_size(1024, 600);
-
+    add_css_class("canopy");
+    set_default_size(1240, 780);
+    set_size_request(1040, 600);
     auto theme = Gtk::IconTheme::get_for_display(get_display());
     if (!theme->has_icon("canopy-bus-symbolic"))
         theme->add_resource_path("/org/wispcan/canopy/icons");
     css_->load_from_resource("/org/wispcan/canopy/style.css");
-    Gtk::StyleContext::add_provider_for_display(get_display(), css_, GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    Gtk::StyleContext::add_provider_for_display(get_display(), css_,
+                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     auto settings = get_settings();
     auto changed = sigc::mem_fun(*this, &MainWindow::update_theme);
     settings->property_gtk_theme_name().signal_changed().connect(changed);
@@ -87,57 +32,177 @@ MainWindow::MainWindow() {
     settings->property_gtk_interface_color_scheme().signal_changed().connect(changed);
 #endif
     update_theme();
+    auto& bar = *Gtk::make_managed<Gtk::HeaderBar>();
+    bar.add_css_class("canopy-bar");
+    bar.add_css_class("canopy-surface");
+    auto& adapter = box();
+    adapter.append(icon("adapter"));
+    summary_.set_max_width_chars(31);
+    summary_.set_ellipsize(Pango::EllipsizeMode::END);
+    adapter.append(summary_);
+    wisp_.add_css_class("canopy-pill-wisp");
+    adapter.append(wisp_);
+    auto& arrow = *Gtk::make_managed<Gtk::Image>();
+    arrow.set_from_icon_name("pan-down-symbolic");
+    adapter.append(arrow);
+    adapter_.set_child(adapter);
+    adapter_.set_valign(Gtk::Align::CENTER);
+    adapter_.add_css_class("canopy-adapter");
+    bar.pack_start(adapter_);
+    popover_.set_parent(adapter_);
+    adapter_.signal_toggled().connect([this] {
+        if (adapter_.get_active())
+            popover_.open();
+        else
+            popover_.popdown();
+    });
+    popover_.signal_closed().connect([this] { adapter_.set_active(false); });
 
-    auto* pages = Gtk::make_managed<Gtk::Stack>();
-    pages->set_vexpand(true);
-    pages->add(bus_page(), "bus", "Bus");
-    pages->add(empty_page("motor", "No devices detected", "Device discovery is offline"),
-               "devices", "Devices");
+    devices_ = Gtk::make_managed<DevicesView>(*session_);
+    bus_ = Gtk::make_managed<BusView>(*session_, [this](const CanFrame& f) {
+        pages_.set_visible_child("devices");
+        devices_->prefill(f);
+    });
+    pages_.add(*bus_, "bus", "总线");
+    pages_.add(*devices_, "devices", "设备");
+    auto& modes = *Gtk::make_managed<Gtk::StackSwitcher>();
+    modes.set_stack(pages_);
+    modes.set_valign(Gtk::Align::CENTER);
+    modes.add_css_class("canopy-modes");
+    bar.set_title_widget(modes);
 
-    auto* bar = Gtk::make_managed<Gtk::HeaderBar>();
-    bar->add_css_class("canopy-bar");
-    bar->add_css_class("canopy-surface");
-    auto& adapter = row("adapter", "Disconnected");
-    adapter.add_css_class("canopy-adapter");
-    bar->pack_start(adapter);
-    auto* modes = Gtk::make_managed<Gtk::StackSwitcher>();
-    modes->set_stack(*pages);
-    modes->set_valign(Gtk::Align::CENTER);
-    modes->add_css_class("canopy-modes");
-    bar->set_title_widget(*modes);
+    auto& stop = box(5);
+    stop.append(icon("estop"));
+    stop.append(label("急停"));
+    estop_.set_margin_start(8);
+    estop_.set_child(stop);
+    estop_.add_css_class("canopy-estop");
+    estop_.set_valign(Gtk::Align::CENTER);
+    estop_.signal_clicked().connect([this] {
+        session_->trigger_estop();
+        refresh();
+    });
+    bar.pack_end(estop_);
+    auto& health = box(5);
+    health.append(icon("diag"));
+    health.append(state_);
+    health_.set_child(health);
+    health_.set_valign(Gtk::Align::CENTER);
+    health_.set_tooltip_text("诊断与 OTA");
+    health_.add_css_class("canopy-health");
+    bar.pack_end(health_);
+    auto& stats = box(0, Gtk::Orientation::VERTICAL);
+    stats.add_css_class("canopy-stats");
+    stats.set_valign(Gtk::Align::CENTER);
+    stats.append(load_);
+    stats.append(rates_);
+    load_.set_xalign(0);
+    rates_.set_xalign(0);
+    rates_.add_css_class("canopy-muted");
+    stats.set_margin_start(10);
+    stats.set_margin_end(8);
+    stats.set_size_request(132, -1);
+    spark_.set_valign(Gtk::Align::CENTER);
+    bar.pack_end(stats);
+    bar.pack_end(spark_);
+    set_titlebar(bar);
 
-    auto* stop = Gtk::make_managed<Gtk::Button>();
-    stop->set_child(row("estop", "E-Stop"));
-    stop->add_css_class("canopy-estop");
-    stop->set_valign(Gtk::Align::CENTER);
-    stop->set_sensitive(false);
-    bar->pack_end(*stop);
-    auto* rates = Gtk::make_managed<Gtk::Label>("RX 0   TX 0  fps");
-    rates->add_css_class("canopy-mono");
-    rates->add_css_class("canopy-muted");
-    rates->set_margin_end(10);
-    bar->pack_end(*rates);
-    set_titlebar(*bar);
-
-    auto& footer = row("diag", "Bus offline");
+    diag_ = Gtk::make_managed<DiagnosticsPanel>(*session_, [this] { health_.set_active(false); });
+    drawer_.set_child(*diag_);
+    drawer_.set_hexpand(false);
+    drawer_.set_transition_type(Gtk::RevealerTransitionType::SLIDE_LEFT);
+    drawer_.set_transition_duration(170);
+    health_.signal_toggled().connect([this] {
+        bus_->set_compact(health_.get_active());
+        drawer_.set_reveal_child(health_.get_active());
+    });
+    auto& work = box(0);
+    pages_.set_hexpand(true);
+    work.append(pages_);
+    work.append(drawer_);
+    work.set_vexpand(true);
+    auto& footer = box(18);
     footer.add_css_class("canopy-footer");
     footer.add_css_class("canopy-surface");
-    footer.add_css_class("canopy-muted");
-    auto* build = Gtk::make_managed<Gtk::Label>("Canopy " + std::string(version));
-    build->set_hexpand(true);
-    build->set_halign(Gtk::Align::END);
-    footer.append(*build);
+    footer.append(icon("bus", 15));
+    expand(banner_);
+    footer.append(banner_);
+    footer.append(protocol_);
+    footer.append(counts_);
+    footer.append(label("Canopy " + std::string(version), "canopy-muted"));
+    auto& body = box(0, Gtk::Orientation::VERTICAL);
+    body.append(work);
+    body.append(footer);
+    set_child(body);
 
-    auto* body = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL);
-    body->append(*pages);
-    body->append(footer);
-    set_child(*body);
+    signal_close_request().connect(
+        [this] {
+            shutdown();
+            return false;
+        },
+        false);
+    dispatch_ = dispatcher_.connect([this] {
+        // Wake from idle on publication; the frame timer coalesces bursts while active.
+        if (!timer_.connected())
+            refresh();
+    });
+    session_->set_notify_callback([this] { dispatcher_.emit(); });
+    refresh();
 }
-
+void MainWindow::refresh() {
+    auto s = session_->snapshot();
+    if ((s.connected || upgrading(s)) && !timer_.connected())
+        timer_ = Glib::signal_timeout().connect(
+            [this] {
+                refresh();
+                return true;
+            },
+            33);
+    else if (!s.connected && !upgrading(s))
+        timer_.disconnect();
+    auto name =
+        s.adapter.kind == BackendKind::VirtualWispCanFd ? "Virtual WispCAN FD" : s.adapter.display_name;
+    text(summary_, s.connected ? std::format("{} · {:g}M{}", name, s.config.nominal_bitrate / 1e6,
+                                             s.config.fd ? " / FD" : "")
+                               : "未连接 · 选择适配器");
+    wisp_.set_visible(s.has_wisp_ext);
+    adapter_.set_sensitive(!upgrading(s));
+    popover_.update(s);
+    auto sample = s.connected ? s.sparkline.back() : BusSample{};
+    spark_.update(s.sparkline);
+    text(load_, std::format("负载  {:.1f} %", sample.load_percent));
+    text(rates_, std::format("RX {:.0f}   TX {:.0f} fps", sample.rx_fps, sample.tx_fps));
+    bool off = s.diag.can_state == uint8_t(CanBusState::BusOff);
+    bool warn = s.diag.can_state || s.diag.rx_overruns || s.host_rx_drops || s.diag.sched_tx_err;
+    text(state_, !s.connected ? "离线" : off ? "Bus-Off" : warn ? "告警" : "正常");
+    pill(health_, !s.connected ? "idle" : off ? "err" : warn ? "warn" : "ok");
+    estop_.set_sensitive(s.connected);
+    style(estop_, "canopy-estop-armed",
+          active_slots(s) || std::ranges::any_of(s.motors, &MotorInstance::enabled));
+    text(banner_, s.banner.empty() ? "未连接" : s.banner);
+    text(protocol_, !s.connected                               ? ""
+                    : s.has_wisp_ext                           ? "Wirelink EP0"
+                    : s.adapter.kind == BackendKind::SocketCan ? "SocketCAN"
+                                                               : "gs_usb");
+    text(counts_, std::format("{} 行  ·  时间流 {} 帧", s.rows.size(), s.trace_size));
+    bus_->update(s);
+    devices_->update(s);
+    diag_->update(s);
+}
+void MainWindow::shutdown() {
+    if (!dispatch_.connected())
+        return;
+    dispatch_.disconnect();
+    timer_.disconnect();
+    // Join the publisher before releasing the dispatcher, including a gated OTA.
+    session_->request_shutdown();
+    session_->set_notify_callback({});
+}
 MainWindow::~MainWindow() {
+    shutdown();
+    popover_.unparent();
     Gtk::StyleContext::remove_provider_for_display(get_display(), css_);
 }
-
 void MainWindow::update_theme() {
     auto settings = get_settings();
     const auto name = settings->property_gtk_theme_name().get_value().lowercase();
@@ -145,8 +210,10 @@ void MainWindow::update_theme() {
                 name.find("dark") != Glib::ustring::npos;
 #if GTKMM_CHECK_VERSION(4, 20, 0)
     const auto scheme = settings->property_gtk_interface_color_scheme().get_value();
-    if (scheme == Gtk::InterfaceColorScheme::DARK) dark = true;
-    if (scheme == Gtk::InterfaceColorScheme::LIGHT) dark = false;
+    if (scheme == Gtk::InterfaceColorScheme::DARK)
+        dark = true;
+    if (scheme == Gtk::InterfaceColorScheme::LIGHT)
+        dark = false;
 #endif
     remove_css_class(dark ? "canopy-light" : "canopy-dark");
     add_css_class(dark ? "canopy-dark" : "canopy-light");

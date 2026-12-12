@@ -128,7 +128,8 @@ struct CanopySession::Impl {
         {
             std::lock_guard lock(trace_mutex);
             history.clear();
-            s.trace_size = 0;
+            s.trace_size = s.trace_sequence = 0;
+            ++s.capture_epoch;
         }
         s.rows.clear();
         index.clear();
@@ -186,6 +187,7 @@ struct CanopySession::Impl {
             if (history.size() == capacity)
                 history.pop_front();
             history.push_back(f);
+            ++s.trace_sequence;
             s.trace_size = history.size();
         }
         (f.source == FrameSource::HostTx || f.source == FrameSource::McuSlot ? tx : rx) += count;
@@ -728,6 +730,18 @@ std::vector<CanFrame> CanopySession::trace(size_t n) const {
     auto& p = *impl_;
     std::lock_guard lock(p.trace_mutex);
     return {p.history.end() - std::min(n, p.history.size()), p.history.end()};
+}
+std::vector<CanFrame> CanopySession::trace_since(uint64_t after, const SessionSnapshot& through) const {
+    auto& p = *impl_;
+    std::lock_guard lock(p.trace_mutex);
+    if (through.capture_epoch != p.s.capture_epoch || through.trace_sequence > p.s.trace_sequence)
+        return {};
+    const auto before_ring = p.s.trace_sequence - p.history.size();
+    after = std::max(after, before_ring);
+    if (after >= through.trace_sequence)
+        return {};
+    return {p.history.begin() + (after - before_ring),
+            p.history.begin() + (through.trace_sequence - before_ring)};
 }
 void CanopySession::clear_frames() {
     impl_->command([&] { impl_->reset_frames(); });

@@ -12,7 +12,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(CANOPY_BUILD_GUI "Build the GTKmm workbench" ON)
 option(CANOPY_BUILD_TESTS "Build Canopy tests" ON)
-option(CANOPY_BUILD_UI_TESTS "Include the GTK smoke test when building the GUI and tests" ON)
+option(CANOPY_BUILD_UI_TESTS "Include GTK tests when building the GUI and tests" ON)
 set(CANOPY_WIRELINK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../wirelink" CACHE PATH "Wirelink source checkout")
 set(CANOPY_WISP_EXT_SCHEMA "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wisp_ext.wl" CACHE FILEPATH "WispCAN schema")
 
@@ -88,7 +88,16 @@ if(CANOPY_BUILD_GUI)
         DEPENDS "${assets}/resources.gresource.xml"
         DEPFILE "${resources}.d" VERBATIM)
     # Link GResource constructors into both app and test without archive extraction.
-    add_library(canopy_ui OBJECT src/ui/main_window.cpp "${resources}")
+    add_library(canopy_ui OBJECT
+        src/ui/main_window.cpp
+        src/ui/adapter_popover.cpp
+        src/ui/sparkline_widget.cpp
+        src/ui/bus_view.cpp
+        src/ui/tx_pane.cpp
+        src/ui/devices_view.cpp
+        src/ui/dual_track_slider.cpp
+        src/ui/diagnostics_panel.cpp
+        "${resources}")
     target_link_libraries(canopy_ui PUBLIC canopy_core PkgConfig::GTKMM)
     canopy_target(canopy_ui)
 

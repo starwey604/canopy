@@ -59,6 +59,7 @@ struct SessionSnapshot {
     OtaPhase ota_phase{};
     size_t ota_written{}, ota_total{};
     uint64_t estop_count{}, host_rx_drops{}, trace_size{};
+    uint64_t capture_epoch{}, trace_sequence{}; // sequence restarts on clear/attach
     std::string banner;
     std::vector<AggregatedFrameRow> rows;
     std::vector<DiscoveredDevice> discovered_devices;
@@ -82,6 +83,8 @@ public:
     // Invoked on the owner thread, outside locks. Post to the UI rather than waiting for it.
     void set_notify_callback(std::function<void()>);
     std::vector<CanFrame> trace(size_t latest = 50000) const;
+    // Read retained frames (after, through.trace_sequence] in the same capture epoch.
+    std::vector<CanFrame> trace_since(uint64_t after, const SessionSnapshot& through) const;
     void clear_frames();
     bool send_frame(CanFrame);
     bool configure_slot(uint8_t slot, SlotConfig);

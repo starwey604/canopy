@@ -124,7 +124,14 @@ int main() try {
     CHECK(generic->bus_tx_count() == count && session.trace().size() == 8);
     for (auto& frame : session.trace())
         CHECK(frame.source == FrameSource::HostTx);
+    auto captured = session.snapshot();
+    CHECK(captured.trace_sequence > captured.trace_size);
+    CHECK(session.trace_since(0, captured).size() == 8);
+    CHECK(session.trace_since(captured.trace_sequence - 2, captured).size() == 2);
+    CHECK(session.trace_since(captured.trace_sequence, captured).empty());
     session.clear_frames();
+    CHECK(session.snapshot().capture_epoch != captured.capture_epoch);
+    CHECK(session.trace_since(0, captured).empty());
     CHECK(session.snapshot().rows.empty() && session.trace().empty());
     session.disconnect();
     CHECK(session.connect(id));

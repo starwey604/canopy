@@ -1,134 +1,217 @@
+.canopy-light {
+  --paper: #F7F7F5;
+  --surface: #FFFFFF;
+  --ink: #20292D;
+  --muted: #56646C;
+  --line: #DCE2E2;
+  --field: #FFFFFF;
+  --hover: #EBF0F0;
+  --accent: #32B5A1;
+  --accent-ink: #076C60;
+  --tint: #D9F4EF;
+  --blue: #2058A1;
+  --blue-bg: #E4F0FF;
+  --ok: #176244;
+  --ok-bg: #DDF4E8;
+  --warn: #805000;
+  --warn-bg: #FFF0CF;
+  --err: #AF1740;
+  --err-bg: #FFE4EB;
+}
+.canopy-dark {
+  --paper: #181B1F;
+  --surface: #21252B;
+  --ink: #E8EDF2;
+  --muted: #AFBBC6;
+  --line: #38414B;
+  --field: #181C21;
+  --hover: #303A42;
+  --accent: #47CBB7;
+  --accent-ink: #66DECA;
+  --tint: #163E39;
+  --blue: #96C6FF;
+  --blue-bg: #203957;
+  --ok: #89E3B5;
+  --ok-bg: #193F33;
+  --warn: #FFD288;
+  --warn-bg: #47351D;
+  --err: #FF9BB2;
+  --err-bg: #482231;
+}
 .canopy-light, .canopy-dark {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Inter", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.canopy-surface, .canopy-toolbar, .canopy-light popover contents, .canopy-dark popover contents {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.canopy-mono, .canopy-stats, .canopy-measured, .canopy-target {
+  font-family: "Cascadia Mono", "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
   font-variant-numeric: tabular-nums;
 }
-.canopy-light { background-color: #F7F7F5; color: #1F2428; }
-.canopy-dark  { background-color: #181B1F; color: #E8EDF2; }
+.canopy-muted { color: var(--muted); }
+.canopy-heading { font-size: 15px; font-weight: 700; }
+.canopy-section { font-weight: 600; color: var(--accent-ink); }
+.canopy-small, .canopy-stats, .canopy-footer { font-size: 12px; }
+.canopy-stats { font-weight: 600; }
+.canopy-spark { color: var(--accent); }
 
-.canopy-mono {
-  font-family: "Cascadia Mono", "DejaVu Sans Mono", monospace;
-  font-variant-numeric: tabular-nums;
-}
-
-.canopy-light .canopy-surface { background: #FFFFFF; color: #1F2428; border-color: #E2E5E8; }
-.canopy-dark .canopy-surface  { background: #21252B; color: #E8EDF2; border-color: #313740; }
-.canopy-light .canopy-muted   { color: #606A72; }
-.canopy-dark .canopy-muted    { color: #A4AFBB; }
-
-headerbar.canopy-bar {
-  min-height: 46px;
-  padding: 0 10px;
-  box-shadow: none;
-  border-bottom: 1px solid;
-}
-.canopy-bar windowcontrols button, .canopy-bar windowcontrols image,
-.canopy-bar button.canopy-estop label { color: inherit; }
-.canopy-bar windowcontrols button:hover { background: rgba(128,128,128,0.16); }
-.canopy-adapter {
-  padding: 5px 10px;
+.canopy button {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
   border-radius: 5px;
-  border: 1px solid;
+  min-height: 24px;
+  min-width: 16px;
+  padding: 3px 10px;
   font-weight: 500;
+  box-shadow: none;
+  text-shadow: none;
 }
-.canopy-light .canopy-adapter { background: #F7F7F5; border-color: #E2E5E8; }
-.canopy-dark .canopy-adapter  { background: #181B1F; border-color: #313740; }
-
+.canopy button:hover { background: var(--hover); }
+.canopy button:checked {
+  color: var(--accent-ink); background: var(--tint); border-color: var(--accent);
+}
+.canopy button.canopy-primary,
+.canopy-modes button:checked, .canopy-modes button:checked:hover {
+  background: var(--accent);
+  border-color: transparent;
+  color: #092A25;
+  font-weight: 650;
+}
+.canopy button.canopy-primary:hover { background: #57D4BF; }
+.canopy button:disabled { opacity: 0.55; }
+.canopy button:focus-visible { outline: 2px solid var(--accent); }
+.canopy entry, .canopy searchentry, .canopy spinbutton {
+  background: var(--field); color: var(--ink);
+  caret-color: var(--accent-ink);
+  box-shadow: none; border: 1px solid var(--line);
+  border-radius: 5px; min-height: 30px;
+}
+.canopy entry text, .canopy searchentry text, .canopy spinbutton text {
+  color: inherit; background: transparent;
+}
+.canopy placeholder { color: var(--muted); }
+.canopy entry.canopy-invalid { border-color: var(--err); }
+.canopy spinbutton button {
+  border-radius: 0; border-width: 0 0 0 1px; padding: 1px 4px;
+}
+.canopy checkbutton { color: var(--ink); }
+.canopy checkbutton check { border-radius: 4px; }
+.canopy check:checked, .canopy switch:checked, .canopy progressbar progress {
+  color: #092A25; background: var(--accent); border-color: var(--accent);
+}
+.canopy popover listview {
+  background: var(--surface); color: var(--ink);
+}
+.canopy popover row:hover, .canopy popover modelbutton:hover { background: var(--hover); color: var(--ink); }
+headerbar.canopy-bar {
+  min-height: 52px; padding: 0 10px;
+  box-shadow: none; border-bottom: 1px solid var(--line);
+}
+.canopy-bar windowcontrols button {
+  border: none; background: transparent;
+  color: var(--ink); padding: 3px;
+}
+.canopy-bar windowcontrols image { color: inherit; }
+.canopy-bar button.canopy-adapter { background: var(--paper); }
 .canopy-modes {
-  margin: 7px 0;
   border-radius: 6px;
+  background: var(--hover);
   padding: 3px;
 }
-.canopy-light .canopy-modes { background: #EEF0EF; }
-.canopy-dark .canopy-modes  { background: #181B1F; }
 .canopy-modes button {
-  margin: 0;
-  padding: 3px 12px;
-  min-width: 62px;
-  min-height: 22px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
-  font-weight: 600;
-  text-shadow: none;
-  box-shadow: none;
+  margin: 0; padding: 2px 12px; min-width: 55px; min-height: 23px;
+  border: none; border-radius: 4px; background: transparent;
+  color: var(--muted); font-weight: 600;
 }
-.canopy-modes button:hover { background-color: rgba(50,181,161,0.12); }
-.canopy-light .canopy-modes button:checked { background: #32B5A1; color: #0A2623; }
-.canopy-dark .canopy-modes button:checked  { background: #47CBB7; color: #122825; }
-.canopy-modes button:focus-visible { outline: 2px solid #32B5A1; }
-
-.canopy-columns, .canopy-footer {
-  padding: 0 16px;
-  font-size: 0.9em;
+.canopy-modes button:hover { background: var(--surface); }
+.canopy-bar button.canopy-estop {
+  color: var(--err); background: transparent;
+  border-color: var(--err); font-weight: 700;
 }
-.canopy-columns {
-  min-height: 34px;
-  font-weight: 600;
-  border-bottom: 1px solid;
-}
-.canopy-footer {
-  min-height: 30px;
-  border-top: 1px solid;
-}
-.canopy-light .canopy-columns { border-color: #E2E5E8; }
-.canopy-dark .canopy-columns  { border-color: #313740; }
-.canopy-heading { font-size: 1.25em; font-weight: 600; }
-.canopy-illustration {
-  border-radius: 6px;
-  padding: 12px;
-  margin-bottom: 8px;
-  background: rgba(50,181,161,0.12);
-}
-.canopy-light .canopy-illustration { color: #197C6E; }
-.canopy-dark .canopy-illustration  { color: #47CBB7; }
-
-.canopy-pill-ok, .canopy-pill-warn, .canopy-pill-err, .canopy-pill-wisp {
-  border-radius: 5px;
-  padding: 2px 7px;
-  font-size: 0.9em;
-  font-weight: 600;
-}
-.canopy-light .canopy-pill-ok   { color: #146844; background: #DDF4E8; }
-.canopy-light .canopy-pill-warn { color: #835000; background: #FFF0CF; }
-.canopy-light .canopy-pill-err  { color: #AC183F; background: #FFE4EB; }
-.canopy-light .canopy-pill-wisp { color: #086C60; background: #D7F4EF; }
-.canopy-dark .canopy-pill-ok    { color: #7EDBAD; background: #18392D; }
-.canopy-dark .canopy-pill-warn  { color: #FFCF77; background: #43321D; }
-.canopy-dark .canopy-pill-err   { color: #FF92AA; background: #482231; }
-.canopy-dark .canopy-pill-wisp  { color: #47CBB7; background: #143B37; }
-
-button.canopy-estop {
-  padding: 4px 10px;
-  min-height: 22px;
-  background: transparent;
-  border: 1px solid;
-  border-radius: 5px;
-  font-weight: 700;
-  box-shadow: none;
-  text-shadow: none;
-}
-.canopy-light button.canopy-estop { color: #B01940; border-color: #DB859B; }
-.canopy-dark button.canopy-estop  { color: #FF92AA; border-color: #99435B; }
-button.canopy-estop:disabled { opacity: 0.78; }
 .canopy-bar button.canopy-estop:hover:not(:disabled), .canopy-bar button.canopy-estop-armed {
-  background: #C31843;
-  color: #FFFFFF;
-  border-color: #C31843;
+  background: #C31843; color: #FFFFFF; border-color: #C31843;
 }
-button.canopy-estop:active { background: #991031; }
+.canopy-toolbar { padding: 8px 13px; border-bottom: 1px solid var(--line); }
+.canopy-footer { min-height: 30px; border-top: 1px solid var(--line); padding: 0 14px; }
+.canopy-toolbar button.canopy-disclosure { background: transparent; border-color: transparent; font-weight: 650; }
+.canopy-toolbar button.canopy-disclosure:hover { background: var(--hover); }
+.canopy-inspector { background: var(--surface); color: var(--ink); }
+.canopy-drawer {
+  border-left: 1px solid var(--line);
+  box-shadow: -5px 0 14px rgba(0,0,0,.09);
+}
+.canopy-drawer button { padding: 2px 7px; }
+.canopy-drawer progressbar trough { background: var(--line); min-height: 6px; }
+.canopy-drawer progressbar progress { min-height: 6px; }
+.canopy-card { border-radius: 6px; border: 1px solid var(--line); padding: 12px 15px; }
+.canopy-card button { padding: 2px 8px; }
+.canopy-metrics { background: var(--paper); border-radius: 5px; padding: 10px; }
+.canopy-measured { color: var(--blue); }
+.canopy-target { color: var(--accent-ink); }
+scale.canopy-dual-slider { padding: 0 11px; opacity: 0; }
+scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
+.canopy-slot { padding: 2px 6px; border-bottom: 1px solid var(--line); }
+.canopy-slot button { padding: 1px 9px; min-height: 22px; }
+.canopy-slot .canopy-mono { font-size: 12px; }
+.canopy paned > separator { background: var(--line); min-height: 1px; min-width: 1px; }
+.canopy paned > separator:hover { background: var(--accent); }
 
-/* Keep the measured trace and limit bands visible underneath the GTK scale. */
-scale.canopy-dual-slider, scale.canopy-dual-slider trough,
-scale.canopy-dual-slider highlight, scale.canopy-dual-slider fill {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
+.canopy columnview, .canopy columnview listview {
+  background: var(--surface); color: var(--ink);
 }
-scale.canopy-dual-slider slider {
-  min-width: 8px;
-  min-height: 16px;
-  background: #32B5A1;
-  border-radius: 4px;
-  border: 1px solid #269685;
+.canopy columnview header button {
+  color: var(--muted); background: var(--paper);
+  border: none; border-bottom: 1px solid var(--line);
+  border-radius: 0; font-size: 12px; font-weight: 600; padding: 4px 9px;
 }
-scale.canopy-dual-slider slider:hover { background: #47CBB7; }
+.canopy columnview header button separator { background: var(--line); }
+.canopy columnview row { min-height: 32px; border-color: var(--line); }
+.canopy columnview row:hover { background: var(--hover); }
+.canopy columnview row:selected { background: var(--tint); color: var(--ink); }
+.canopy columnview cell { padding: 2px 9px; }
+.canopy columnview .canopy-id { font-weight: 700; }
+.canopy-banner-info, .canopy-banner-warn { padding: 6px 10px; border-radius: 5px; }
+.canopy-pill-ok, .canopy-pill-warn, .canopy-pill-err, .canopy-pill-wisp, .canopy-pill-idle, .canopy-badge-rx, .canopy-badge-tx, .canopy-badge-mcu, .canopy-badge-err {
+  border-radius: 4px; padding: 2px 7px; font-size: 12px; font-weight: 600;
+}
+.canopy-pill-ok, .canopy-bar button.canopy-pill-ok { color: var(--ok); background: var(--ok-bg); }
+.canopy-pill-idle, .canopy-bar button.canopy-pill-idle { color: var(--muted); background: var(--hover); }
+.canopy-pill-warn, .canopy-banner-warn, .canopy-badge-mcu, .canopy-bar button.canopy-pill-warn {
+  color: var(--warn); background: var(--warn-bg);
+}
+.canopy-pill-err, .canopy-badge-err, .canopy-bar button.canopy-pill-err,.canopy-banner-info.canopy-banner-warn {
+  color: var(--err); background: var(--err-bg);
+}
+.canopy-pill-wisp, .canopy-badge-rx, .canopy-banner-info { color: var(--accent-ink); background: var(--tint); }
+.canopy-badge-tx { color: var(--blue); background: var(--blue-bg); }
+.canopy-bar button.canopy-health { padding: 3px 10px; border-color: transparent; }
+.canopy-bar button.canopy-health:checked { border-color: var(--accent); }
+
+/* Keep native control glyphs legible even when the desktop skin is the
+   opposite brightness. Avoid negative overlay-slider margins in Breeze. */
+.canopy scrollbar slider { margin: 0; border: 0; background: var(--muted); opacity: .6; }
+.canopy scrollbar.horizontal slider { min-height: 5px; min-width: 24px; }
+.canopy scrollbar.vertical slider { min-width: 5px; min-height: 24px; }
+.canopy spinbutton button image, .canopy searchentry image, .canopy dropdown arrow { color: var(--muted); }
+.canopy spinbutton:not(.vertical) button { color: var(--ink); }
+.canopy checkbutton check:not(:checked) {
+  border: 1px solid var(--muted); background: var(--field); box-shadow: none;
+}
+.canopy checkbutton:disabled { opacity: .58; }
+.canopy button:disabled, .canopy button:disabled label {
+  color: var(--muted); opacity: 1;
+}
+.canopy button:disabled { background: var(--paper); border-color: var(--line); }
+.canopy .canopy-estop:disabled label { color: var(--err); }
+.canopy button.canopy-estop:disabled { background: transparent; color: var(--err); border-color: var(--err); }
+.canopy .canopy-slot button:disabled { opacity: .75; }
+.canopy .canopy-slot button:not(:disabled) { color: var(--accent-ink); }
+.canopy .canopy-metrics { padding: 8px 10px; }
+.canopy-disclosure:not(:checked) image { -gtk-icon-transform: rotate(-90deg); }

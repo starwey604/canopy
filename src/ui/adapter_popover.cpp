@@ -1,0 +1,112 @@
+#include "canopy/ui/adapter_popover.h"
+#include "widgets.h"
+#include <gtkmm/stringlist.h>
+
+namespace canopy::ui {
+namespace {
+constexpr uint32_t nominal[] = {125000, 250000, 500000, 1000000},
+                   data[] = {1000000, 2000000, 4000000, 5000000};
+}
+AdapterPopover::AdapterPopover(CanopySession& session)
+    : session_(session), nominal_({"125 kbit/s", "250 kbit/s", "500 kbit/s", "1 Mbit/s"}),
+      data_({"1 Mbit/s", "2 Mbit/s", "4 Mbit/s", "5 Mbit/s"}) {
+    auto& panel = box(10, Gtk::Orientation::VERTICAL);
+    panel.set_margin(10);
+    panel.set_size_request(335, -1);
+    panel.append(label("适配器与总线设置", "canopy-heading"));
+    auto& adapters = box();
+    adapter_.set_hexpand(true);
+    adapters.append(adapter_);
+    adapters.append(refresh_);
+    panel.append(adapters);
+    auto field = [&](const char* name, Gtk::Widget& input) {
+        auto& row = box();
+        auto& title = label(name);
+        title.set_hexpand(true);
+        row.append(title);
+        row.append(input);
+        panel.append(row);
+    };
+    nominal_.set_selected(3);
+    data_.set_selected(3);
+    fd_.set_active(true);
+    field("仲裁波特率", nominal_);
+    field("CAN FD", fd_);
+    field("数据波特率", data_);
+    auto& opts = box(15);
+    opts.append(listen_);
+    opts.append(loop_);
+    panel.append(opts);
+    actual_.add_css_class("canopy-muted");
+    actual_.set_wrap(true);
+    actual_.set_max_width_chars(40);
+    panel.append(actual_);
+    panel.append(connect_);
+    connect_.add_css_class("canopy-primary");
+    set_child(panel);
+    refresh_.signal_clicked().connect([this] { enumerate(); });
+    fd_.property_active().signal_changed().connect([this] { update(session_.snapshot()); });
+    connect_.signal_clicked().connect([this] {
+        if (session_.snapshot().connected)
+            session_.disconnect();
+        else {
+            auto index = adapter_.get_selected();
+            if (index >= list_.size())
+                return;
+            CanBitrateConfig cfg{nominal[nominal_.get_selected()], data[data_.get_selected()],
+                                 fd_.get_active(), listen_.get_active(), loop_.get_active()};
+            if (!session_.connect(list_[index].id, cfg)) {
+                update(session_.snapshot());
+                return;
+            }
+        }
+        popdown();
+    });
+}
+void AdapterPopover::open() {
+    enumerate();
+    popup();
+}
+void AdapterPopover::enumerate() {
+    auto s = session_.snapshot();
+    if (upgrading(s))
+        return;
+    auto i = adapter_.get_selected();
+    auto id = s.connected ? s.adapter.id : i < list_.size() ? list_[i].id : "";
+    list_ = session_.enumerate_adapters();
+    std::vector<Glib::ustring> names;
+    unsigned selected = 0;
+    for (auto& d : list_) {
+        if (d.id == id)
+            selected = names.size();
+        std::string prefix = d.kind == BackendKind::SocketCan     ? "SocketCAN · "
+                             : d.kind == BackendKind::LibusbGsUsb ? "libusb · "
+                                                                  : "";
+        names.emplace_back(prefix + d.display_name);
+    }
+    adapter_.set_model(Gtk::StringList::create(names));
+    adapter_.set_selected(selected);
+    update(s);
+}
+void AdapterPopover::update(const SessionSnapshot& s) {
+    bool edit = !s.connected && !upgrading(s);
+    adapter_.set_sensitive(edit);
+    refresh_.set_sensitive(edit);
+    nominal_.set_sensitive(edit);
+    fd_.set_sensitive(edit);
+    data_.set_sensitive(edit && fd_.get_active());
+    listen_.set_sensitive(edit);
+    loop_.set_sensitive(edit);
+    connect_.set_sensitive(!upgrading(s) && (s.connected || !list_.empty()));
+    const char* action = s.connected ? "断开" : "连接";
+    if (connect_.get_label() != action)
+        connect_.set_label(action);
+    auto& c = s.config;
+    text(actual_, !s.connected ? s.banner
+                  : s.adapter.kind == BackendKind::SocketCan
+                      ? "SocketCAN 波特率由系统配置"
+                      : std::format("实际速率 · {:g} Mbit/s", c.nominal_bitrate / 1e6) +
+                            (c.fd ? std::format(" / {:g} Mbit/s", c.data_bitrate / 1e6) : ""));
+    actual_.set_visible(!actual_.get_text().empty());
+}
+} // namespace canopy::ui

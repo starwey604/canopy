@@ -24,7 +24,7 @@ endif()
 
 if(CANOPY_BUILD_GUI)
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(GTKMM REQUIRED IMPORTED_TARGET gtkmm-4.0)
+    pkg_check_modules(GTKMM REQUIRED IMPORTED_TARGET gtkmm-4.0>=4.16)
     if(WIN32)
         get_target_property(gtk_includes PkgConfig::GTKMM INTERFACE_INCLUDE_DIRECTORIES)
         foreach(dir IN LISTS gtk_includes)
