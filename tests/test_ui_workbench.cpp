@@ -5,10 +5,12 @@
 #include "canopy/ui/dual_track_slider.h"
 #include "gtk_test_helpers.h"
 #include <gtkmm/headerbar.h>
+#include <gtkmm/image.h>
 #include <gtkmm/settings.h>
 #include <gtkmm/stackswitcher.h>
 #include <gtkmm/application.h>
 #include <gtkmm/version.h>
+#include <string_view>
 
 using namespace canopy;
 using namespace canopy::ui;
@@ -25,6 +27,23 @@ void theme(MainWindow& w, bool dark) {
 #endif
     CHECK(w.has_css_class(dark ? "canopy-dark" : "canopy-light"));
 }
+// GTK 4.24 Broadway submits the same frame twice for a popover and its parent.
+// Exercise mapped popovers synchronously there and retire their native surfaces
+// before the next frame. Other backends also wait for the popup paint.
+bool shared_popup_clock(Gtk::Popover& popup) {
+    return gtk_get_minor_version() >= 24 &&
+           G_OBJECT_TYPE_NAME(popup.get_display()->gobj()) == std::string_view("GdkBroadwayDisplay");
+}
+void popup_ready(Gtk::Popover& popup) {
+    wait([&] { return popup.get_mapped(); });
+    if (!shared_popup_clock(popup))
+        gtk_test_widget_wait_for_draw(GTK_WIDGET(popup.gobj()));
+}
+void popup_closed(Gtk::Popover& popup) {
+    wait([&] { return !popup.get_mapped(); });
+    if (shared_popup_clock(popup))
+        gtk_widget_unrealize(GTK_WIDGET(popup.gobj()));
+}
 void menu_action(Gtk::ColumnView& view, const char* name) {
     Gtk::Label* cell = nullptr;
     wait([&] {
@@ -35,10 +54,10 @@ void menu_action(Gtk::ColumnView& view, const char* name) {
     CHECK(cell);
     right_click(view, *cell);
     auto& menu = widget<Gtk::PopoverMenu>(view);
-    wait([&] { return menu.get_mapped(); });
-    gtk_test_widget_wait_for_draw(GTK_WIDGET(menu.gobj()));
+    popup_ready(menu);
     CHECK(view.activate_action(name));
     menu.popdown();
+    popup_closed(menu);
 }
 } // namespace
 int main() try {
@@ -66,13 +85,15 @@ int main() try {
     CHECK(wisp && !wisp->get_visible());
     auto* health_button =
         find<Gtk::ToggleButton>(window, [](auto& b) { return b.has_css_class("canopy-health"); });
-    auto* stop_button = find<Gtk::Button>(window, [](auto& b) { return b.has_css_class("canopy-estop"); });
+    auto& devices = widget<DevicesView>(window);
+    auto estop = [](auto& b) { return b.has_css_class("canopy-estop"); };
+    CHECK(!find<Gtk::Button>(*window.get_titlebar(), estop) && !contains(*window.get_titlebar(), "急停"));
+    auto* stop_button = find<Gtk::Button>(devices, estop);
     CHECK(health_button && stop_button);
     auto& health = *health_button;
     auto& stop = *stop_button;
     auto& modes = widget<Gtk::StackSwitcher>(*window.get_titlebar());
     auto& bus = widget<BusView>(window);
-    auto& devices = widget<DevicesView>(window);
     auto& diag = widget<DiagnosticsPanel>(window);
     auto& view = widget<Gtk::ColumnView>(bus);
     auto model = std::dynamic_pointer_cast<Gtk::SingleSelection>(view.get_model());
@@ -80,13 +101,13 @@ int main() try {
     CHECK(!stop.is_sensitive() && !snap().connected);
     auto connect = [&](unsigned i) {
         click(pill);
-        wait([&] { return adapter.get_mapped(); });
-        gtk_test_widget_wait_for_draw(GTK_WIDGET(adapter.gobj()));
+        popup_ready(adapter);
         auto& dropdown = widget<Gtk::DropDown>(adapter);
         CHECK(dropdown.get_model()->get_n_items() >= 2);
         dropdown.set_selected(i);
         click(adapter, "连接");
-        wait([&] { return snap().connected && stop.is_sensitive() && !adapter.get_mapped(); });
+        popup_closed(adapter);
+        wait([&] { return snap().connected && stop.is_sensitive(); });
     };
     connect(0);
     wait([&] { return wisp->get_mapped() && contains(view, "0x011") && model->get_n_items() == 3; });
@@ -139,10 +160,8 @@ int main() try {
     wait([&] { return contains(slot, "已配置"); });
     CHECK(!snap().slots[0].active);
     click(slot, "启动");
-    wait([&] {
-        return contains(view, "MCU Slot 0") && snap().slots[0].tx_ok > 0 &&
-               stop.has_css_class("canopy-estop-armed");
-    });
+    wait([&] { return contains(view, "MCU Slot 0") && snap().slots[0].tx_ok > 0; });
+    CHECK(!stop.get_mapped() && !stop.has_css_class("canopy-estop-armed"));
     wait([&] { return snap().sparkline.back().rx_fps > 0; });
     screenshot(window, "bus_light.png");
     theme(window, true);
@@ -150,14 +169,17 @@ int main() try {
 
     menu_action(view, "frame.bind");
     auto& form = widget<Gtk::Popover>(devices);
-    wait([&] { return form.get_mapped(); });
+    popup_ready(form);
     CHECK(widget<Gtk::Entry>(form, "motor-tx").get_text() == "0x01");
     CHECK(widget<Gtk::Entry>(form, "motor-rx").get_text() == "0x11");
     CHECK(snap().motors.empty());
     form.popdown();
+    popup_closed(form);
     wait([&] { return contains(devices, "被动发现 3 台"); });
     click(devices, "绑定 DM4310 #1 (0x01/0x11)");
     wait([&] { return contains(devices, "未使能"); });
+    CHECK(contains(stop, "电机急停 (全部失能)") && !stop.has_css_class("canopy-estop-armed"));
+    CHECK(widget<Gtk::Image>(stop).get_icon_name() == "canopy-estop-symbolic");
     CHECK(snap().motors.size() == 1 && !snap().motors[0].enabled);
     auto& scale = widget<Gtk::Scale>(widget<DualTrackSlider>(devices));
     CHECK(!scale.is_sensitive());
@@ -175,10 +197,15 @@ int main() try {
         return motor.telemetry && motor.telemetry->pos > .25 && motor.target.kp == 10;
     });
     click(devices, "一键绑定全部");
-    wait([&] { return snap().motors.size() == 3; });
+    wait([&] { return snap().motors.size() == 3 && contains(devices, "电机 #3"); });
+    CHECK(snap().motors[0].enabled && stop.has_css_class("canopy-estop-armed"));
+    CHECK(!find<Gtk::Label>(devices, [](auto& l) {
+        return l.get_mapped() && l.has_css_class("canopy-banner-warn");
+    }));
     CHECK(!snap().motors[1].enabled && !snap().motors[2].enabled);
     screenshot(window, "devices_dark.png");
     click(stop);
+    CHECK(snap().estop_count == 1 && !snap().motors[0].enabled);
     wait([&] { return contains(devices, "急停已失能") && !stop.has_css_class("canopy-estop-armed"); });
     CHECK(!snap().motors[0].enabled && !snap().slots[0].active && !scale.is_sensitive());
     theme(window, false);
@@ -225,10 +252,10 @@ int main() try {
     wait([&] { return contains(diag, "已中止") && snap().ota_phase == OtaPhase::Aborted; });
     click(health);
     click(pill);
-    wait([&] { return adapter.get_mapped(); });
-    gtk_test_widget_wait_for_draw(GTK_WIDGET(adapter.gobj()));
+    popup_ready(adapter);
     click(adapter, "断开");
-    wait([&] { return !stop.is_sensitive() && !adapter.get_mapped(); });
+    popup_closed(adapter);
+    wait([&] { return !stop.is_sensitive(); });
     connect(1);
     click(*dynamic_cast<Gtk::Button*>(modes.get_first_child()));
     wait([&] { return contains(bus, "主机软件定时") && !snap().mcu_scheduler; });

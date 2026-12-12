@@ -71,18 +71,6 @@ MainWindow::MainWindow(std::shared_ptr<CanopySession> session)
     modes.add_css_class("canopy-modes");
     bar.set_title_widget(modes);
 
-    auto& stop = box(5);
-    stop.append(icon("estop"));
-    stop.append(label("急停"));
-    estop_.set_margin_start(8);
-    estop_.set_child(stop);
-    estop_.add_css_class("canopy-estop");
-    estop_.set_valign(Gtk::Align::CENTER);
-    estop_.signal_clicked().connect([this] {
-        session_->trigger_estop();
-        refresh();
-    });
-    bar.pack_end(estop_);
     auto& health = box(5);
     health.append(icon("diag"));
     health.append(state_);
@@ -176,9 +164,6 @@ void MainWindow::refresh() {
     bool warn = s.diag.can_state || s.diag.rx_overruns || s.host_rx_drops || s.diag.sched_tx_err;
     text(state_, !s.connected ? "离线" : off ? "Bus-Off" : warn ? "告警" : "正常");
     pill(health_, !s.connected ? "idle" : off ? "err" : warn ? "warn" : "ok");
-    estop_.set_sensitive(s.connected);
-    style(estop_, "canopy-estop-armed",
-          active_slots(s) || std::ranges::any_of(s.motors, &MotorInstance::enabled));
     text(banner_, s.banner.empty() ? "未连接" : s.banner);
     text(protocol_, !s.connected                               ? ""
                     : s.has_wisp_ext                           ? "Wirelink EP0"

@@ -23,7 +23,7 @@ private:
     CanopySession& session_;
     Gtk::Revealer discovery_;
     Gtk::Label message_;
-    Gtk::Button all_{"一键绑定全部"}, disable_{"全部失能"};
+    Gtk::Button all_{"一键绑定全部"}, estop_;
     Gtk::Box quick_{Gtk::Orientation::HORIZONTAL, 8};
     Gtk::ToggleButton add_{"添加设备"};
     Gtk::Popover binding_;

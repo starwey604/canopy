@@ -5,6 +5,10 @@
 #include <span>
 #include <stdexcept>
 
+namespace astrial::usb {
+class ControlDevice;
+}
+
 namespace canopy {
 struct WispError : std::runtime_error {
     explicit WispError(int status);
@@ -14,6 +18,7 @@ class WispExtClient {
 public:
     explicit WispExtClient(std::shared_ptr<IUsbDeviceHandle>, int interface_number = 1);
     WispExtClient(uint16_t vid, uint16_t pid, const std::string& serial, int interface_number = 1);
+    ~WispExtClient();
     WispExtClient(const WispExtClient&) = delete;
     WispExtClient& operator=(const WispExtClient&) = delete;
     bool is_open() const { return session_.is_open(); }
@@ -35,6 +40,7 @@ public:
 
 private:
     std::shared_ptr<IUsbDeviceHandle> handle_;
+    std::unique_ptr<astrial::usb::ControlDevice> control_;
     wirelink::Session session_;
 };
 } // namespace canopy

@@ -39,16 +39,25 @@
   --err-bg: #482231;
 }
 .canopy-light, .canopy-dark {
-  background: var(--paper);
-  color: var(--ink);
   font-family: "Inter", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif;
   font-variant-numeric: tabular-nums;
   font-size: 13px;
 }
-.canopy-surface, .canopy-toolbar, .canopy-light popover contents, .canopy-dark popover contents {
-  background: var(--surface);
-  color: var(--ink);
-  border-color: var(--line);
+.canopy-light { background: #F7F7F5; color: #20292D; }
+.canopy-dark  { background: #181B1F; color: #E8EDF2; }
+/* Beat desktop theme (e.g. Breeze Dark) direct `label` rules while letting
+   button labels inherit button ink and utility classes override freely. */
+label { color: var(--ink); }
+button label { color: inherit; }
+.canopy-light .canopy-surface, .canopy-light .canopy-toolbar, .canopy-light popover contents {
+  background: #FFFFFF;
+  color: #20292D;
+  border-color: #DCE2E2;
+}
+.canopy-dark .canopy-surface, .canopy-dark .canopy-toolbar, .canopy-dark popover contents {
+  background: #21252B;
+  color: #E8EDF2;
+  border-color: #38414B;
 }
 .canopy-mono, .canopy-stats, .canopy-measured, .canopy-target {
   font-family: "Cascadia Mono", "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
@@ -131,11 +140,12 @@ headerbar.canopy-bar {
   color: var(--muted); font-weight: 600;
 }
 .canopy-modes button:hover { background: var(--surface); }
-.canopy-bar button.canopy-estop {
+.canopy-toolbar button.canopy-estop {
   color: var(--err); background: transparent;
   border-color: var(--err); font-weight: 700;
 }
-.canopy-bar button.canopy-estop:hover:not(:disabled), .canopy-bar button.canopy-estop-armed {
+.canopy-toolbar button.canopy-estop:hover:not(:disabled),
+.canopy-toolbar button.canopy-estop-armed {
   background: #C31843; color: #FFFFFF; border-color: #C31843;
 }
 .canopy-toolbar { padding: 8px 13px; border-bottom: 1px solid var(--line); }

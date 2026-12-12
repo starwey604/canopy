@@ -1,4 +1,6 @@
 #include "canopy/wisp_ext_client.h"
+#include "astrial_usb.h"
+#include <astrial/usb/control_device.hpp>
 
 namespace canopy {
 namespace {
@@ -31,30 +33,76 @@ wl_err_t create(uint32_t instance, wl_transport_t* t, wl_node_t** out) {
     return err;
 }
 void destroy(wl_node_t* node) noexcept { delete reinterpret_cast<wisp_host_node_t*>(node); }
-wirelink::Session connect(wirelink::UsbCtrlOptions options) {
-    options.connect_timeout_ms = 1500;
-    options.transfer_timeout_ms = 1000;
-    auto result = wirelink::connect_usb_ctrl(options, {create, destroy});
+using astrial::usb::ControlDevice;
+
+template <class Pointer> wirelink::Session injected(Pointer& device, int iface) {
+    if (!device)
+        throw WispError(WL_ERR_INVALID_ARG);
+    // The smart pointer outlives the session, even if Wirelink fails before copying the I/O table.
+    wl_usb_ctrl_io_t io{
+        &device,
+        [](void* user, uint8_t type, uint8_t op, uint16_t val, uint16_t index, uint8_t* p,
+           uint16_t len, uint32_t timeout) noexcept -> int {
+            try {
+                auto& dev = **static_cast<Pointer*>(user);
+                int rc;
+                if constexpr (std::is_same_v<typename Pointer::element_type, ControlDevice>)
+                    rc = astrial_control(dev, {type, op, val, index}, p, len, timeout);
+                else
+                    rc = dev.control_transfer(type, op, val, index, p, len, timeout);
+                return rc == Cancelled ? int(WL_USB_CTRL_DISCONNECTED) : rc;
+            } catch (...) {
+                return WL_USB_CTRL_IO_ERROR;
+            }
+        },
+        [](void* user) noexcept { static_cast<Pointer*>(user)->reset(); }};
+    auto result = wirelink::connect_usb_ctrl({.interface_number = iface, .transfer_timeout_ms = 1000,
+                                             .io = &io, .connect_timeout_ms = 1500},
+                                            {create, destroy});
     if (!result)
         throw WispError(result.error().completion.status);
     return std::move(result).value();
 }
-wirelink::Session injected(IUsbDeviceHandle* h, int iface) {
-    if (!h)
+
+wirelink::Session connect_usb(std::unique_ptr<ControlDevice>& control, uint16_t vid, uint16_t pid,
+                              const std::string& serial, int iface) {
+    if (iface < -1 || iface > 255 || serial.find('\0') != std::string::npos)
         throw WispError(WL_ERR_INVALID_ARG);
-    wl_usb_ctrl_io_t io{h,
-                        [](void* user, uint8_t type, uint8_t op, uint16_t val, uint16_t index, uint8_t* p,
-                           uint16_t len, uint32_t timeout) noexcept -> int {
-                            try {
-                                int rc = static_cast<IUsbDeviceHandle*>(user)->control_transfer(
-                                    type, op, val, index, p, len, timeout);
-                                return rc == Cancelled ? int(WL_USB_CTRL_DISCONNECTED) : rc;
-                            } catch (...) {
-                                return WL_USB_CTRL_IO_ERROR;
-                            }
-                        },
-                        nullptr};
-    return connect({.interface_number = iface, .io = &io});
+    // Preserve Wirelink's interface discovery and refusal to pick the first ambiguous match.
+    auto devices = ControlDevice::list_devices();
+    if (!devices)
+        throw WispError(WL_ERR_IO);
+    const astrial::usb::DeviceInfo* selected = nullptr;
+    uint8_t number{};
+    for (const auto& d : *devices) {
+        if ((vid && d.vendor_id != vid) || (pid && d.product_id != pid) ||
+            (!serial.empty() && d.serial_number != serial))
+            continue;
+        for (const auto& i : d.interfaces) {
+            if ((iface >= 0 && i.interface_number != iface) || !is_wisp_interface(i))
+                continue;
+            if (selected)
+                throw WispError(WL_ERR_BUSY);
+            selected = &d;
+            number = i.interface_number;
+        }
+    }
+    if (!selected)
+        throw WispError(WL_ERR_NOT_FOUND);
+    if (!unique_usb_selector(*devices, *selected))
+        throw WispError(WL_ERR_BUSY);
+    auto opened = ControlDevice::builder()
+                      .device(selected->vendor_id, selected->product_id)
+                      .serial_number(selected->serial_number)
+                      .port_path(selected->port_path)
+                      .interface_number(number)
+                      .auto_detach_kernel_driver(false)
+                      .auto_reconnect(false)
+                      .open();
+    if (!opened)
+        throw WispError(opened.error() == astrial::usb::Error::InterfaceBusy ? WL_ERR_BUSY : WL_ERR_IO);
+    control = std::make_unique<ControlDevice>(std::move(*opened));
+    return injected(control, number);
 }
 // The Session owns admitted work, including the response buffer through terminal completion.
 template <class Req, class Res>
@@ -99,9 +147,10 @@ Res rpc(wirelink::Session& session,
 WispError::WispError(int n)
     : std::runtime_error(std::string(describe(n)) + " (" + std::to_string(n) + ")"), status(n) {}
 WispExtClient::WispExtClient(std::shared_ptr<IUsbDeviceHandle> h, int iface)
-    : handle_(std::move(h)), session_(injected(handle_.get(), iface)) {}
+    : handle_(std::move(h)), session_(injected(handle_, iface)) {}
 WispExtClient::WispExtClient(uint16_t vid, uint16_t pid, const std::string& serial, int iface)
-    : session_(connect({.vid = vid, .pid = pid, .serial_number = serial, .interface_number = iface})) {}
+    : session_(connect_usb(control_, vid, pid, serial, iface)) {}
+WispExtClient::~WispExtClient() = default;
 capabilities_t WispExtClient::get_capabilities() { return rpc(session_, wisp_host_call_get_capabilities_ex); }
 device_info_t WispExtClient::get_device_info() { return rpc(session_, wisp_host_call_get_device_info_ex); }
 link_diag_t WispExtClient::get_link_diag(uint8_t channel) {

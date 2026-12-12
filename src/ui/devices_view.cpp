@@ -112,13 +112,8 @@ public:
         enable_.set_sensitive(m.enabled || (can_send(s) && !fault));
         zero_.set_sensitive(can_send(s) && !fault);
         remove_.set_sensitive(!upgrading(s) && !m.enabled);
-        auto reason = m.disarmed_reason;
-        if (reason == "急停")
-            reason += "已失能";
-        if (reason == "重连已自动失能")
-            reason += "，需手动重新使能";
-        reason_.set_visible(!reason.empty());
-        text(reason_, reason);
+        reason_.set_visible(!m.disarmed_reason.empty());
+        text(reason_, m.disarmed_reason);
         text(values_[0], t ? std::format("{:+.3f} rad", t->pos) : "—");
         text(values_[1], t ? std::format("{:+.2f} rad/s", t->vel) : "—");
         text(values_[2], t ? std::format("{:+.2f} N·m", t->torque) : "—");
@@ -135,6 +130,25 @@ public:
     }
 };
 DevicesView::DevicesView(CanopySession& session) : Gtk::Box(Gtk::Orientation::VERTICAL), session_(session) {
+    auto& toolbar = box();
+    toolbar.add_css_class("canopy-toolbar");
+    add_.add_css_class("canopy-primary");
+    toolbar.append(add_);
+    auto& stop = box(6);
+    stop.append(icon("estop"));
+    stop.append(label("电机急停 (全部失能)"));
+    estop_.set_child(stop);
+    estop_.add_css_class("canopy-estop");
+    estop_.set_tooltip_text("失能所有绑定电机并停止周期发送");
+    estop_.set_hexpand(true);
+    estop_.set_halign(Gtk::Align::END);
+    estop_.signal_clicked().connect([this] {
+        session_.trigger_estop();
+        update(session_.snapshot());
+    });
+    toolbar.append(estop_);
+    append(toolbar);
+
     auto& notice = box(8, Gtk::Orientation::VERTICAL);
     notice.add_css_class("canopy-banner-info");
     notice.set_margin(12);
@@ -149,12 +163,6 @@ DevicesView::DevicesView(CanopySession& session) : Gtk::Box(Gtk::Orientation::VE
     notice.append(strip);
     discovery_.set_child(notice);
     append(discovery_);
-    auto& toolbar = box();
-    toolbar.add_css_class("canopy-toolbar");
-    toolbar.append(add_);
-    toolbar.append(disable_);
-    add_.add_css_class("canopy-primary");
-    append(toolbar);
     auto& form = box(9, Gtk::Orientation::VERTICAL);
     form.set_margin(10);
     auto field = [&](const char* title, Gtk::Widget& input) {
@@ -202,11 +210,6 @@ DevicesView::DevicesView(CanopySession& session) : Gtk::Box(Gtk::Orientation::VE
     all_.signal_clicked().connect([this] {
         for (auto [tx, rx] : unbound_)
             bind(tx, rx);
-    });
-    disable_.signal_clicked().connect([this] {
-        for (auto& m : session_.snapshot().motors)
-            if (m.enabled)
-                session_.set_motor_enabled(m.instance_id, false);
     });
     empty_.set_margin(40);
     empty_.add_css_class("canopy-muted");
@@ -264,7 +267,8 @@ void DevicesView::update(const SessionSnapshot& s) {
     discovery_.set_sensitive(!upgrading(s));
     add_.set_sensitive(!upgrading(s));
     empty_.set_visible(s.motors.empty());
-    disable_.set_sensitive(std::ranges::any_of(s.motors, &MotorInstance::enabled));
+    estop_.set_sensitive(s.connected && s.channel_started);
+    style(estop_, "canopy-estop-armed", std::ranges::any_of(s.motors, &MotorInstance::enabled));
     std::erase_if(cards_, [&](auto& pair) {
         if (std::ranges::find(s.motors, pair.first, &MotorInstance::instance_id) != s.motors.end())
             return false;

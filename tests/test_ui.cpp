@@ -1,4 +1,6 @@
 #include "canopy/ui/main_window.h"
+#include "canopy/ui/devices_view.h"
+#include "gtk_test_helpers.h"
 
 #include <gtkmm/application.h>
 #include <gtkmm/headerbar.h>
@@ -9,8 +11,6 @@
 #include <gtk/gtk.h>
 #include <iostream>
 #include <stdexcept>
-
-#define CHECK(expr) do { if (!(expr)) throw std::runtime_error(#expr); } while (false)
 
 int main() try {
     if (!gtk_init_check()) {
@@ -53,6 +53,10 @@ int main() try {
     CHECK(window.has_css_class("canopy-dark") && !window.has_css_class("canopy-light"));
     auto* bar = dynamic_cast<Gtk::HeaderBar*>(window.get_titlebar());
     CHECK(bar);
+    auto estop = [](Gtk::Button& b) { return b.has_css_class("canopy-estop"); };
+    CHECK(!gtk_test::find<Gtk::Button>(*bar, estop) && !gtk_test::contains(*bar, "急停"));
+    auto& devices = gtk_test::widget<canopy::ui::DevicesView>(window);
+    CHECK(gtk_test::find<Gtk::Button>(devices, estop));
     auto* modes = dynamic_cast<Gtk::StackSwitcher*>(bar->get_title_widget());
     CHECK(modes);
     auto* stack = modes->get_stack();

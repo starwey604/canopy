@@ -40,7 +40,7 @@ int main() try {
     eventually([&] { return snap().discovered_devices.size() == 3; });
     CHECK(d->bus_tx_count() == 0 && snap().mcu_scheduler);
     auto mid = session.bind_motor("M1", profile, 1, 0x11);
-    CHECK(mid && !snap().motors[0].enabled);
+    CHECK(mid && !snap().motors[0].enabled && snap().motors[0].disarmed_reason.empty());
     CHECK(!session.set_motor_target(mid, {1, 0, 10, 1, 0}) && d->bus_tx_count() == 0);
     CHECK(session.set_motor_zero(mid) && session.set_motor_enabled(mid, true));
     CHECK(session.set_motor_target(mid, {8, 0, 99, 10, 0}));
@@ -63,6 +63,9 @@ int main() try {
     auto row =
         std::ranges::find(s.rows, FrameKey{0x301, false, FrameSource::McuSlot, 2}, &AggregatedFrameRow::key);
     CHECK(row != s.rows.end() && row->count == s.slots[2].tx_ok && row->period_ms == 2);
+    auto rx = std::ranges::find(s.rows, FrameKey{0x11, false, FrameSource::Rx, -1}, &AggregatedFrameRow::key);
+    CHECK(rx != s.rows.end() && row->latest.timestamp_us > 0);
+    CHECK(std::abs(int64_t(row->latest.timestamp_us) - int64_t(rx->latest.timestamp_us)) < 1000000);
     for (auto& frame : session.trace())
         CHECK(frame.id != 0x301);
     d->inject_rx_drop_every(0);
@@ -72,6 +75,7 @@ int main() try {
     CHECK(session.trigger_estop());
     s = snap();
     CHECK(!s.motors[0].enabled && !s.slots[2].active && s.estop_count == 1 && !s.diag.sched_active_mask);
+    CHECK(s.motors[0].disarmed_reason == "急停已失能" && s.motors[1].disarmed_reason.empty());
     CHECK(d->bus_tx_count() >= before + 2);
     eventually([&] {
         auto t = snap().motors[0].telemetry;
@@ -98,6 +102,10 @@ int main() try {
     CHECK(session.connect(id));
     std::this_thread::sleep_for(50ms);
     CHECK(!snap().motors[0].enabled && !snap().slots[2].active && d->bus_tx_count() == before);
+    CHECK(!snap().motors[0].disarmed_reason.empty());
+    CHECK(session.set_motor_enabled(mid, true) && session.set_motor_enabled(mid, false));
+    CHECK(snap().motors[0].disarmed_reason.empty());
+    CHECK(session.set_motor_enabled(mid, true));
     CHECK(!session.start_ota(bad, false, true) && snap().channel_started);
     CHECK(!session.start_ota(image, false, false) && snap().channel_started);
     d->gate().arm("ota_write_seq:3");
@@ -105,6 +113,7 @@ int main() try {
     CHECK(d->gate().wait_until_hit("ota_write_seq:3", 2s));
     s = snap();
     CHECK(s.ota_phase == OtaPhase::Uploading && s.ota_written == 576 && !s.channel_started);
+    CHECK(!s.motors[0].enabled && s.motors[0].disarmed_reason == "升级已自动失能");
     session.abort_ota();
     eventually([&] { return snap().ota_phase == OtaPhase::Aborted; });
     CHECK(snap().ota_info.state == WISP_OTA_IDLE);

@@ -27,7 +27,6 @@ private:
     sigc::connection dispatch_, timer_;
     AdapterPopover popover_;
     Gtk::ToggleButton adapter_, health_;
-    Gtk::Button estop_;
     Gtk::Label summary_, wisp_{"Wisp"}, load_, rates_, state_, banner_, protocol_, counts_;
     SparklineWidget spark_;
     Gtk::Stack pages_;

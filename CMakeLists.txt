@@ -13,6 +13,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(CANOPY_BUILD_GUI "Build the GTKmm workbench" ON)
 option(CANOPY_BUILD_TESTS "Build Canopy tests" ON)
 option(CANOPY_BUILD_UI_TESTS "Include GTK tests when building the GUI and tests" ON)
+set(CANOPY_ASTRIAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../astrial" CACHE PATH "Astrial source checkout")
 set(CANOPY_WIRELINK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../wirelink" CACHE PATH "Wirelink source checkout")
 set(CANOPY_WISP_EXT_SCHEMA "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wisp_ext.wl" CACHE FILEPATH "WispCAN schema")
 
@@ -23,6 +24,16 @@ if(NOT WIRELINK_WLC_EXECUTABLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/../wlc/target/debug"
         NO_CMAKE_FIND_ROOT_PATH NO_CACHE REQUIRED)
     set(WIRELINK_WLC_EXECUTABLE "${canopy_wlc}" CACHE FILEPATH "Host WLC compiler" FORCE)
+endif()
+
+if(IS_DIRECTORY "${CANOPY_ASTRIAL_DIR}")
+    set(ASTRIAL_ENABLE_USB ON CACHE STRING "Build Astrial USB" FORCE)
+    foreach(feature IN ITEMS BUILD_TESTS BUILD_EXAMPLES BUILD_HIL INSTALL ENABLE_IPO)
+        set(ASTRIAL_${feature} OFF CACHE BOOL "Unused by Canopy" FORCE)
+    endforeach()
+    add_subdirectory("${CANOPY_ASTRIAL_DIR}" astrial EXCLUDE_FROM_ALL)
+else()
+    find_package(astrial 0.2 CONFIG REQUIRED COMPONENTS usb)
 endif()
 
 if(IS_DIRECTORY "${CANOPY_WIRELINK_DIR}")
@@ -61,7 +72,7 @@ configure_file(cmake/dm4310.h.in generated/dm4310.h @ONLY)
 add_library(canopy_core STATIC
     src/core/version.cpp
     src/core/session.cpp
-    src/core/libusb_transport.cpp
+    src/core/astrial_usb_transport.cpp
     src/core/socketcan_backend.cpp
     src/core/virtual_can_bus.cpp
     src/core/virtual_wisp_usb.cpp
@@ -74,7 +85,7 @@ target_include_directories(canopy_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gene
 target_include_directories(canopy_core PUBLIC include)
 target_link_libraries(canopy_core
     PUBLIC canopy_wisp_protocol Wirelink::cpp_usb_ctrl Threads::Threads
-    PRIVATE canopy_wisp_ctrl_device WirelinkBackend::libusb nlohmann_json::nlohmann_json)
+    PRIVATE canopy_wisp_ctrl_device astrial::usb nlohmann_json::nlohmann_json)
 canopy_target(canopy_core)
 
 if(CANOPY_BUILD_GUI)

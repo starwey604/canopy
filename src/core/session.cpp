@@ -52,6 +52,7 @@ struct CanopySession::Impl {
     std::map<FrameKey, size_t> index;
     std::map<uint64_t, DamiaoMitCodec> codecs;
     uint64_t next_motor{1};
+    uint64_t bus_stamp{}, bus_sampled_at{};
     std::array<Clock::time_point, 8> due{};
     Clock::time_point diag_at{}, sample_start{}, publish_at{}, notify_at{};
     double busy_seconds{}, rx{}, tx{};
@@ -65,7 +66,7 @@ struct CanopySession::Impl {
 
     Impl(std::shared_ptr<IUsbTransport> u, std::shared_ptr<VirtualWispUsbDevice> demo,
          std::shared_ptr<ISocketCanBackend> sock, size_t cap)
-        : usb(u ? u : std::make_shared<LibusbTransport>()),
+        : usb(u ? u : std::make_shared<AstrialUsbTransport>()),
           demos(std::dynamic_pointer_cast<VirtualUsbTransport>(usb)),
           socket(sock ? sock : std::make_shared<SocketCanBackend>()), capacity(cap) {
         if (!demos)
@@ -147,6 +148,10 @@ struct CanopySession::Impl {
         auto& row = s.rows[it->second];
         row.key = key;
         auto now = now_us();
+        if (f.source != FrameSource::McuSlot) {
+            bus_stamp = f.timestamp_us;
+            bus_sampled_at = now;
+        }
         if (period)
             row.period_ms = period;
         else if (!fresh && f.timestamp_us >= row.latest.timestamp_us)
@@ -261,7 +266,7 @@ struct CanopySession::Impl {
         }
         for (const auto& f : batch)
             observe(f);
-        if (auto n = drops.exchange(0)) {
+        if (auto n = drops.exchange(0) + (handle ? handle->take_rx_drops() : 0)) {
             s.host_rx_drops += n;
             changed = true;
         }
@@ -286,9 +291,10 @@ struct CanopySession::Impl {
         }
         for (auto& m : s.motors) {
             bool disable = all || m.enabled;
+            if (m.enabled)
+                m.disarmed_reason = reason;
             m.enabled = false;
             m.target = {};
-            m.disarmed_reason = reason;
             if (disable && s.channel_started) {
                 try {
                     if (!transmit(codecs.at(m.instance_id).special(m.tx_id, MotorAction::Disable)))
@@ -329,9 +335,10 @@ struct CanopySession::Impl {
         s.diag.can_state = uint8_t(CanBusState::Stopped);
         s.slots = {};
         for (auto& m : s.motors) {
+            if (m.enabled)
+                m.disarmed_reason = "断连已自动失能";
             m.enabled = false;
             m.target = {};
-            m.disarmed_reason = "连接已断开";
             m.telemetry.reset();
         }
         changed = true;
@@ -339,7 +346,7 @@ struct CanopySession::Impl {
     void disconnect() {
         if (s.connected) {
             try {
-                stop_all("连接已断开", false);
+                stop_all("断连已自动失能", false);
             } catch (const std::exception& e) {
                 s.banner = e.what();
             }
@@ -374,7 +381,9 @@ struct CanopySession::Impl {
             // A reconnect establishes a baseline, not new transmissions.
             if (s.connected && (slot.active || delta || slot.tx_err)) {
                 auto f = slot.cfg.frame;
-                f.timestamp_us = now_us();
+                // Sampled completions have no echo. Advance the latest bus timestamp
+                // by elapsed host time, retaining the reader's extended timestamp epoch.
+                f.timestamp_us = bus_stamp + (now_us() - bus_sampled_at);
                 observe(f, delta, status.cfg.period_us / 1000.);
             }
         }
@@ -417,14 +426,14 @@ struct CanopySession::Impl {
                 socket_open = socket->open(id, cfg);
                 require(socket_open, "Cannot open SocketCAN");
                 if (it->has_wisp_ext)
-                    ext = std::make_unique<WispExtClient>(it->vid, it->pid, it->serial, it->ctrl_interface);
+                    ext = std::make_unique<WispExtClient>(it->vid, it->pid, it->serial, it->wisp_ext_interface);
             } else {
                 handle = (demos->device(id) ? demos : usb)->open(id);
                 require(bool(handle), "Cannot claim USB adapter; check kernel driver or permissions");
                 gs = std::make_unique<GsUsbClient>(handle);
                 s.adapter.supports_fd = gs->limits().base.feature & gs::Fd;
                 if (it->has_wisp_ext)
-                    ext = std::make_unique<WispExtClient>(handle, it->ctrl_interface);
+                    ext = std::make_unique<WispExtClient>(handle, it->wisp_ext_interface);
             }
             if (s.ota_phase == OtaPhase::Rebooting)
                 require(bool(ext), "Wisp Extension unavailable after reboot");
@@ -451,11 +460,16 @@ struct CanopySession::Impl {
             s.diag.channel_started = true;
             s.diag.can_state = 0;
             diagnostics();
+            bus_sampled_at = now_us();
+            bus_stamp = gs && (gs->limits().base.feature & gs::HwTimestamp)
+                            ? s.device_info.timestamp_us
+                            : bus_sampled_at;
             if (ext && (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG))
                 s.channel_started = s.diag.channel_started;
             for (auto& m : s.motors) {
                 m.enabled = false;
-                m.disarmed_reason = "重连已自动失能";
+                if (!m.disarmed_reason.empty())
+                    m.disarmed_reason = "重连已自动失能，需手动重新使能";
                 m.target = {};
             }
             ++safety_epoch;
@@ -780,7 +794,7 @@ uint64_t CanopySession::bind_motor(std::string name, DeviceProfile profile, uint
             require(m.tx_id != tx, "Motor already bound");
         auto key = p.next_motor++;
         p.codecs.try_emplace(key, profile);
-        p.s.motors.push_back({key, std::move(name), std::move(profile), tx, rx, false, "未使能", {}, {}});
+        p.s.motors.push_back({key, std::move(name), std::move(profile), tx, rx, false, {}, {}, {}});
         id = key;
     });
     return id;
@@ -801,7 +815,7 @@ bool CanopySession::set_motor_enabled(uint64_t id, bool enabled) {
         auto& m = p.motor(id);
         p.send(p.codecs.at(id).special(m.tx_id, enabled ? MotorAction::Enable : MotorAction::Disable));
         m.enabled = enabled;
-        m.disarmed_reason = enabled ? "" : "手动失能";
+        m.disarmed_reason.clear();
         m.target = {};
     });
 }
@@ -835,7 +849,7 @@ bool CanopySession::trigger_estop() {
             ++p.safety_epoch;
             ++p.s.estop_count;
             p.s.banner = "急停：电机已失能，周期发送已停止";
-            p.stop_all("急停", true);
+            p.stop_all("急停已失能", true);
         },
         true);
     p.emergency = false;

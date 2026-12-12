@@ -33,13 +33,13 @@ struct CanBitrateConfig {
     bool fd{}, listen_only{}, loopback{};
 };
 enum class CanBusState : uint8_t { ErrorActive, ErrorWarning, ErrorPassive, BusOff, Stopped };
-enum class BackendKind { VirtualWispCanFd, VirtualGenericGsUsb, LibusbGsUsb, SocketCan };
+enum class BackendKind { VirtualWispCanFd, VirtualGenericGsUsb, UsbGsUsb, SocketCan, LibusbGsUsb = UsbGsUsb };
 struct AdapterDescriptor {
     std::string id, display_name;
     BackendKind kind{};
     uint16_t vid{}, pid{};
     std::string serial;
     bool has_wisp_ext{}, supports_fd{};
-    uint8_t ctrl_interface{1};
+    uint8_t wisp_ext_interface{1}, in_endpoint{}, out_endpoint{};
 };
 } // namespace canopy

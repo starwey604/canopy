@@ -10,7 +10,9 @@ workbench and the tests can run without a USB adapter or motor.
    prepare a transmission, configure a periodic slot or prefill a binding.
    Presets only fill fields; SET does not start a slot.
 2. In **设备**, bind a passively discovered DM4310. Click **使能** before
-   moving the target. **急停** stops all slots and disables bound motors.
+   moving the target. **电机急停 (全部失能)** in the **设备** toolbar turns
+   crimson when a motor is enabled. It disables every bound motor and stops
+   all periodic slots. On **总线**, use **全部停止** to stop slots alone.
    Neither discovery nor reconnection issues motion commands.
 3. Click the health indicator to open **诊断与 OTA**. On the virtual Wisp,
    choose **生成虚拟测试镜像** and **开始一键升级**. This stops CAN and
@@ -23,6 +25,11 @@ workbench and the tests can run without a USB adapter or motor.
 Use CMake 3.22+, Ninja, C11 and C++23 compilers, libusb-1.0, nlohmann_json
 and threads. GUI builds also need gtkmm-4.0 (4.16+), pkg-config and
 `glib-compile-resources`.
+
+Use **Astrial v0.2.0** with USB support. CMake looks in `../astrial`;
+set `-DCANOPY_ASTRIAL_DIR=/path/to/astrial` to use another checkout.
+If the directory does not exist, CMake looks for an installed `astrial`
+package with the `usb` component via `CMAKE_PREFIX_PATH`.
 
 Use Wirelink and WLC **v1.0.0**. CMake looks for the Wirelink checkout at
 `../wirelink` and the host `wlc` binary under `../wlc/target/release`,
@@ -90,7 +97,7 @@ ctest --test-dir build-headless --output-on-failure
 All three build options default to ON. Set `CANOPY_BUILD_UI_TESTS=OFF` to keep
 the GUI but omit its GTK tests, or `CANOPY_BUILD_TESTS=OFF` to omit all tests.
 
-## Using the C1 backend
+## Using the session API
 
 Link `canopy_core` and include [canopy/session.h](include/canopy/session.h).
 For a hardware-free session, inject the virtual transport:
@@ -117,14 +124,15 @@ Check its return value and `snapshot().banner` for delivery failures.
   `trace_since(previous.trace_sequence, current)` with snapshots from the same
   `capture_epoch`; reset the cursor to zero after a clear or a new connection. MCU transmissions have no
   USB echo: their aggregate rows use per-slot completion deltas and the
-  active mask, never synthetic trace frames. Bus load is an estimate.
+  active mask, never synthetic trace frames. Their timestamps mark the
+  sampling time on the bus timeline. Bus load is an estimate.
 - **Scheduling:** `configure_slot()` stores a configuration but stops that
   slot. Only `control_slots(WISP_SCHED_START, mask)` starts it. The
   `virtual://generic-gsusb` adapter exercises the host timer fallback.
 - **Timing:** For gs_usb, the snapshot reports the calculated rates.
   At 48 MHz a 5 Mbit/s request gives 4.8 Mbit/s (10 clock cycles per bit).
   Use an exact common rate such as 4 Mbit/s when the peer requires it.
-- **Linux:** The default session also lists physical libusb and SocketCAN
+- **Linux:** The default session also lists physical USB and SocketCAN
   adapters. Configure SocketCAN bitrates and controller modes in Linux.
   When the kernel owns interface 0, select the SocketCAN entry; Canopy can
   use interface 1 directly by USB serial without detaching the driver.
@@ -143,6 +151,13 @@ example, including cancellation at a deterministic chunk boundary and shutdown.
   `GsUsbClient` and `WispExtClient` share the same USB handle for physical
   and simulated composite devices. Interface 0 is gs_usb; interface 1 is
   Wirelink EP0. The core embeds the DM4310 JSON at configure time.
+- **Physical USB** runs through `astrial::usb 0.2.0`. `AstrialUsbTransport`
+  uses one `BulkDevice` for gs_usb and composite EP0 control transfers.
+  Multi-URB RX queues eight 512-byte reads in Astrial-owned buffers
+  (DMA where supported). The host queue holds 4,096 packets and reports
+  overflow in `snapshot().host_rx_drops`. With SocketCAN, a standalone
+  `ControlDevice` claims only interface 1 for Wirelink EP0. Neither path
+  detaches the kernel driver or enables Astrial auto-reconnect.
 - **canopy_wisp_protocol** generates both nodes from [wisp_ext.wl](protocols/wisp_ext.wl)
   (`CANOPY_WISP_EXT_SCHEMA`). Keep it byte-identical to WispCAN's
   `subsys/wisp_ext/wisp_ext.wl`. The C hooks share the codec archive so even a

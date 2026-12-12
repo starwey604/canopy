@@ -80,7 +80,7 @@ void AdapterPopover::enumerate() {
         if (d.id == id)
             selected = names.size();
         std::string prefix = d.kind == BackendKind::SocketCan     ? "SocketCAN · "
-                             : d.kind == BackendKind::LibusbGsUsb ? "libusb · "
+                             : d.kind == BackendKind::UsbGsUsb    ? "USB · "
                                                                   : "";
         names.emplace_back(prefix + d.display_name);
     }
