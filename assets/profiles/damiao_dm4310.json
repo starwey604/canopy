@@ -1,0 +1,38 @@
+{
+  "manufacturer": "Damiao",
+  "model": "DM4310",
+  "protocol": "damiao_mit",
+  "units": { "p": "rad", "v": "rad/s", "t": "N·m", "kp": "N·m/rad", "kd": "N·m·s/rad" },
+  "ranges": {
+    "p_min": -12.5, "p_max": 12.5,
+    "v_min": -30.0, "v_max": 30.0,
+    "t_min": -10.0, "t_max": 10.0,
+    "kp_min": 0, "kp_max": 500,
+    "kd_min": 0, "kd_max": 5
+  },
+  "soft_limits": {
+    "p_min": -1.0, "p_max": 1.0,
+    "v_min": -3.0, "v_max": 3.0,
+    "t_min": -1.0, "t_max": 1.0,
+    "kp_min": 0, "kp_max": 20,
+    "kd_min": 0, "kd_max": 1
+  },
+  "commands": {
+    "enable":   [255, 255, 255, 255, 255, 255, 255, 252],
+    "disable":  [255, 255, 255, 255, 255, 255, 255, 253],
+    "set_zero": [255, 255, 255, 255, 255, 255, 255, 254]
+  },
+  "feedback": {
+    "dlc": 8,
+    "bit_order": "msb0",
+    "fields": {
+      "status":   { "offset": 0,  "bits": 4 },
+      "motor_id": { "offset": 4,  "bits": 4 },
+      "position": { "offset": 8,  "bits": 16, "range": "p" },
+      "velocity": { "offset": 24, "bits": 12, "range": "v" },
+      "torque":   { "offset": 36, "bits": 12, "range": "t" },
+      "mos_temperature":   { "offset": 48, "bits": 8, "unit": "°C" },
+      "rotor_temperature": { "offset": 56, "bits": 8, "unit": "°C" }
+    }
+  }
+}

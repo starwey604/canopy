@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/org/wispcan/canopy">
+    <file compressed="true">style.css</file>
+    <file compressed="true">profiles/damiao_dm4310.json</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-adapter-symbolic.svg">icons/canopy-adapter.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-bus-symbolic.svg">icons/canopy-bus.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-motor-symbolic.svg">icons/canopy-motor.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-diag-symbolic.svg">icons/canopy-diag.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-estop-symbolic.svg">icons/canopy-estop.svg</file>
+  </gresource>
+</gresources>

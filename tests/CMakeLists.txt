@@ -1,0 +1,13 @@
+add_executable(test_smoke test_smoke.cpp)
+target_link_libraries(test_smoke PRIVATE canopy_core canopy_wisp_ctrl_device nlohmann_json::nlohmann_json)
+canopy_target(test_smoke)
+add_test(NAME smoke COMMAND test_smoke "${PROJECT_SOURCE_DIR}/assets/profiles/damiao_dm4310.json")
+set_tests_properties(smoke PROPERTIES TIMEOUT 15)
+
+if(CANOPY_BUILD_GUI AND CANOPY_BUILD_UI_TESTS)
+    add_executable(test_ui test_ui.cpp)
+    target_link_libraries(test_ui PRIVATE canopy_ui)
+    canopy_target(test_ui)
+    add_test(NAME ui COMMAND test_ui)
+    set_tests_properties(ui PROPERTIES TIMEOUT 20 SKIP_RETURN_CODE 77)
+endif()

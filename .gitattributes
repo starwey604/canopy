@@ -1,0 +1,6 @@
+# Source and text assets are UTF-8, with LF on all platforms.
+* text=auto eol=lf
+*.wl text eol=lf
+*.svg text eol=lf
+*.png binary
+*.ico binary

@@ -1,0 +1,134 @@
+.canopy-light, .canopy-dark {
+  font-variant-numeric: tabular-nums;
+}
+.canopy-light { background-color: #F7F7F5; color: #1F2428; }
+.canopy-dark  { background-color: #181B1F; color: #E8EDF2; }
+
+.canopy-mono {
+  font-family: "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.canopy-light .canopy-surface { background: #FFFFFF; color: #1F2428; border-color: #E2E5E8; }
+.canopy-dark .canopy-surface  { background: #21252B; color: #E8EDF2; border-color: #313740; }
+.canopy-light .canopy-muted   { color: #606A72; }
+.canopy-dark .canopy-muted    { color: #A4AFBB; }
+
+headerbar.canopy-bar {
+  min-height: 46px;
+  padding: 0 10px;
+  box-shadow: none;
+  border-bottom: 1px solid;
+}
+.canopy-bar windowcontrols button, .canopy-bar windowcontrols image,
+.canopy-bar button.canopy-estop label { color: inherit; }
+.canopy-bar windowcontrols button:hover { background: rgba(128,128,128,0.16); }
+.canopy-adapter {
+  padding: 5px 10px;
+  border-radius: 5px;
+  border: 1px solid;
+  font-weight: 500;
+}
+.canopy-light .canopy-adapter { background: #F7F7F5; border-color: #E2E5E8; }
+.canopy-dark .canopy-adapter  { background: #181B1F; border-color: #313740; }
+
+.canopy-modes {
+  margin: 7px 0;
+  border-radius: 6px;
+  padding: 3px;
+}
+.canopy-light .canopy-modes { background: #EEF0EF; }
+.canopy-dark .canopy-modes  { background: #181B1F; }
+.canopy-modes button {
+  margin: 0;
+  padding: 3px 12px;
+  min-width: 62px;
+  min-height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  text-shadow: none;
+  box-shadow: none;
+}
+.canopy-modes button:hover { background-color: rgba(50,181,161,0.12); }
+.canopy-light .canopy-modes button:checked { background: #32B5A1; color: #0A2623; }
+.canopy-dark .canopy-modes button:checked  { background: #47CBB7; color: #122825; }
+.canopy-modes button:focus-visible { outline: 2px solid #32B5A1; }
+
+.canopy-columns, .canopy-footer {
+  padding: 0 16px;
+  font-size: 0.9em;
+}
+.canopy-columns {
+  min-height: 34px;
+  font-weight: 600;
+  border-bottom: 1px solid;
+}
+.canopy-footer {
+  min-height: 30px;
+  border-top: 1px solid;
+}
+.canopy-light .canopy-columns { border-color: #E2E5E8; }
+.canopy-dark .canopy-columns  { border-color: #313740; }
+.canopy-heading { font-size: 1.25em; font-weight: 600; }
+.canopy-illustration {
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 8px;
+  background: rgba(50,181,161,0.12);
+}
+.canopy-light .canopy-illustration { color: #197C6E; }
+.canopy-dark .canopy-illustration  { color: #47CBB7; }
+
+.canopy-pill-ok, .canopy-pill-warn, .canopy-pill-err, .canopy-pill-wisp {
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 0.9em;
+  font-weight: 600;
+}
+.canopy-light .canopy-pill-ok   { color: #146844; background: #DDF4E8; }
+.canopy-light .canopy-pill-warn { color: #835000; background: #FFF0CF; }
+.canopy-light .canopy-pill-err  { color: #AC183F; background: #FFE4EB; }
+.canopy-light .canopy-pill-wisp { color: #086C60; background: #D7F4EF; }
+.canopy-dark .canopy-pill-ok    { color: #7EDBAD; background: #18392D; }
+.canopy-dark .canopy-pill-warn  { color: #FFCF77; background: #43321D; }
+.canopy-dark .canopy-pill-err   { color: #FF92AA; background: #482231; }
+.canopy-dark .canopy-pill-wisp  { color: #47CBB7; background: #143B37; }
+
+button.canopy-estop {
+  padding: 4px 10px;
+  min-height: 22px;
+  background: transparent;
+  border: 1px solid;
+  border-radius: 5px;
+  font-weight: 700;
+  box-shadow: none;
+  text-shadow: none;
+}
+.canopy-light button.canopy-estop { color: #B01940; border-color: #DB859B; }
+.canopy-dark button.canopy-estop  { color: #FF92AA; border-color: #99435B; }
+button.canopy-estop:disabled { opacity: 0.78; }
+.canopy-bar button.canopy-estop:hover:not(:disabled), .canopy-bar button.canopy-estop-armed {
+  background: #C31843;
+  color: #FFFFFF;
+  border-color: #C31843;
+}
+button.canopy-estop:active { background: #991031; }
+
+/* Keep the measured trace and limit bands visible underneath the GTK scale. */
+scale.canopy-dual-slider, scale.canopy-dual-slider trough,
+scale.canopy-dual-slider highlight, scale.canopy-dual-slider fill {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+scale.canopy-dual-slider slider {
+  min-width: 8px;
+  min-height: 16px;
+  background: #32B5A1;
+  border-radius: 4px;
+  border: 1px solid #269685;
+}
+scale.canopy-dual-slider slider:hover { background: #47CBB7; }
