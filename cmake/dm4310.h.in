@@ -1,0 +1,2 @@
+#pragma once
+namespace canopy { inline constexpr char builtin_dm4310[]=R"profile(@DM4310_JSON@)profile"; }

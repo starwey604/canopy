@@ -1,8 +1,9 @@
 # Canopy
 
-A standalone GTKmm 4 and C++23 workbench for CAN and WispCAN FD. The 0.1.0
-C0 skeleton opens offline with Bus and Devices views. The counters and disabled
-E-Stop are placeholders. Tests run in process, without a USB adapter or motor.
+A standalone GTKmm 4 and C++23 workbench for CAN and WispCAN FD. C1 adds a
+GTK-independent session API and wire-level demo. The GUI still opens offline;
+its counters and E-Stop are not yet connected to the session. The tests run
+without a USB adapter or motor.
 
 ## Prerequisites
 
@@ -67,10 +68,57 @@ ctest --test-dir build-headless --output-on-failure
 All three build options default to ON. Set `CANOPY_BUILD_UI_TESTS=OFF` to keep
 the GUI but omit its smoke test, or `CANOPY_BUILD_TESTS=OFF` to omit all tests.
 
+## Using the C1 backend
+
+Link `canopy_core` and include [canopy/session.h](include/canopy/session.h).
+For a hardware-free session, inject the virtual transport:
+
+```cpp
+auto usb = std::make_shared<canopy::VirtualUsbTransport>();
+canopy::CanopySession session(usb);
+if (session.connect("virtual://wispcan-fd", {.fd = true})) {
+    // Poll snapshot().discovered_devices as passive feedback arrives.
+    auto id = session.bind_motor("M1", canopy::DeviceProfile::dm4310(), 0x01, 0x11);
+    // Binding leaves the motor disabled.
+}
+```
+
+The three simulated DM4310s use TX IDs 1–3 and feedback IDs 0x11–0x13.
+Discovery sends no probes. Enabling, setting targets and starting slots are
+explicit actions; reconnecting restores neither motor commands nor periodic TX.
+`trigger_estop()` stops the scheduler and sends a disable to every bound motor.
+Check its return value and `snapshot().banner` for delivery failures.
+
+- **Monitoring:** `set_notify_callback()` runs on the worker at most every
+  20 ms. Post a UI wakeup there and read `snapshot()` on the UI thread.
+  `trace()` reads the separate 50,000-frame ring. MCU transmissions have no
+  USB echo: their aggregate rows use per-slot completion deltas and the
+  active mask, never synthetic trace frames. Bus load is an estimate.
+- **Scheduling:** `configure_slot()` stores a configuration but stops that
+  slot. Only `control_slots(WISP_SCHED_START, mask)` starts it. The
+  `virtual://generic-gsusb` adapter exercises the host timer fallback.
+- **Timing:** For gs_usb, the snapshot reports the calculated rates.
+  At 48 MHz a 5 Mbit/s request gives 4.8 Mbit/s (10 clock cycles per bit).
+  Use an exact common rate such as 4 Mbit/s when the peer requires it.
+- **Linux:** The default session also lists physical libusb and SocketCAN
+  adapters. Configure SocketCAN bitrates and controller modes in Linux.
+  When the kernel owns interface 0, select the SocketCAN entry; Canopy can
+  use interface 1 directly by USB serial without detaching the driver.
+- **OTA:** `start_ota(bytes, permanent, auto_stop_can)` checks the image
+  before stopping CAN. Explicit auto-stop on SocketCAN requires permission
+  to bring the link down. Follow `ota_phase` and `ota_written`; abort during
+  upload with `abort_ota()`. After a verified TEST boot, call `confirm_ota()`
+  to keep it. Synthetic images are for the simulator only.
+
+See [the session test](tests/test_session_motors_and_ota.cpp) for a complete
+example, including cancellation at a deterministic chunk boundary and shutdown.
+
 ## Architecture
 
-- **canopy_core** exposes the version, USB identifiers, Wirelink C++ host and
-  generated protocol. Interface 0 is gs_usb; interface 1 is Wirelink EP0.
+- **canopy_core** owns monitoring, scheduling, motor control and OTA.
+  `GsUsbClient` and `WispExtClient` share the same USB handle for physical
+  and simulated composite devices. Interface 0 is gs_usb; interface 1 is
+  Wirelink EP0. The core embeds the DM4310 JSON at configure time.
 - **canopy_wisp_protocol** generates both nodes from [wisp_ext.wl](protocols/wisp_ext.wl)
   (`CANOPY_WISP_EXT_SCHEMA`). Keep it byte-identical to WispCAN's
   `subsys/wisp_ext/wisp_ext.wl`. The C hooks share the codec archive so even a

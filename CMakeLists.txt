@@ -54,7 +54,23 @@ target_include_directories(canopy_wisp_ctrl_device PUBLIC "${ctrl_src}")
 target_link_libraries(canopy_wisp_ctrl_device PUBLIC Wirelink::packet_port Wirelink::wire)
 canopy_target(canopy_wisp_ctrl_device)
 
-add_library(canopy_core STATIC src/core/version.cpp)
+set(profile "${CMAKE_CURRENT_SOURCE_DIR}/assets/profiles/damiao_dm4310.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${profile}")
+file(READ "${profile}" DM4310_JSON)
+configure_file(cmake/dm4310.h.in generated/dm4310.h @ONLY)
+add_library(canopy_core STATIC
+    src/core/version.cpp
+    src/core/session.cpp
+    src/core/libusb_transport.cpp
+    src/core/socketcan_backend.cpp
+    src/core/virtual_can_bus.cpp
+    src/core/virtual_wisp_usb.cpp
+    src/core/gs_usb_client.cpp
+    src/core/wisp_ext_client.cpp
+    src/core/ota_image.cpp
+    src/core/device_profile.cpp
+    src/core/damiao_codec.cpp)
+target_include_directories(canopy_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(canopy_core PUBLIC include)
 target_link_libraries(canopy_core
     PUBLIC canopy_wisp_protocol Wirelink::cpp_usb_ctrl Threads::Threads
