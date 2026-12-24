@@ -4,6 +4,8 @@
 #include <linux/can/raw.h>
 #include <linux/can/error.h>
 #include <net/if.h>
+#include <linux/can/netlink.h>
+#include <linux/rtnetlink.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/ioctl.h>
@@ -11,10 +13,69 @@
 #include <poll.h>
 #include <algorithm>
 #include <chrono>
+#include <cstring>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <utility>
 namespace canopy {
+namespace {
+const rtattr* attribute(const rtattr* attr, int size, int type) {
+    for (; RTA_OK(attr, size); attr = RTA_NEXT(attr, size))
+        if ((attr->rta_type & NLA_TYPE_MASK) == type)
+            return attr;
+    return nullptr;
+}
+const rtattr* nested(const rtattr* parent, int type) {
+    return parent ? attribute(static_cast<const rtattr*>(RTA_DATA(parent)), RTA_PAYLOAD(parent), type)
+                  : nullptr;
+}
+bool link_supports_fd(const std::string& name) {
+    int index = if_nametoindex(name.c_str());
+    if (!index)
+        return false;
+    struct {
+        nlmsghdr header;
+        ifinfomsg link;
+    } request{};
+    request.header.nlmsg_len = NLMSG_LENGTH(sizeof(ifinfomsg));
+    request.header.nlmsg_type = RTM_GETLINK;
+    request.header.nlmsg_flags = NLM_F_REQUEST;
+    request.link.ifi_index = index;
+
+    int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, NETLINK_ROUTE);
+    if (fd < 0)
+        return false;
+    sockaddr_nl kernel{};
+    kernel.nl_family = AF_NETLINK;
+    alignas(nlmsghdr) char reply[8192];
+    pollfd ready{fd, POLLIN, 0};
+    int size = -1;
+    if (sendto(fd, &request, request.header.nlmsg_len, 0, reinterpret_cast<sockaddr*>(&kernel),
+               sizeof kernel) >= 0 && poll(&ready, 1, 50) > 0 && (ready.revents & POLLIN))
+        size = recv(fd, reply, sizeof reply, MSG_TRUNC);
+    ::close(fd);
+    auto* h = reinterpret_cast<const nlmsghdr*>(reply);
+    if (size < 0 || size > int(sizeof reply) || !NLMSG_OK(h, size) || h->nlmsg_type != RTM_NEWLINK ||
+        h->nlmsg_len < NLMSG_LENGTH(sizeof(ifinfomsg)))
+        return false;
+    auto* link = static_cast<const ifinfomsg*>(NLMSG_DATA(h));
+    if (link->ifi_index != index)
+        return false;
+    auto* info = attribute(IFLA_RTA(link), IFLA_PAYLOAD(h), IFLA_LINKINFO);
+    auto* kind = nested(info, IFLA_INFO_KIND);
+    if (!kind || RTA_PAYLOAD(kind) != sizeof("can") || std::memcmp(RTA_DATA(kind), "can", sizeof("can")))
+        return false;
+    auto* data = nested(info, IFLA_INFO_DATA);
+    if (nested(data, IFLA_CAN_DATA_BITTIMING_CONST))
+        return true;
+    auto* mask = nested(nested(data, IFLA_CAN_CTRLMODE_EXT), IFLA_CAN_CTRLMODE_SUPPORTED);
+    uint32_t supported{};
+    if (mask && RTA_PAYLOAD(mask) == sizeof supported)
+        std::memcpy(&supported, RTA_DATA(mask), sizeof supported);
+    return supported & CAN_CTRLMODE_FD;
+}
+} // namespace
 struct SocketCanBackend::Socket {
     int fd = socket(PF_CAN, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, CAN_RAW);
     int wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -60,6 +121,7 @@ std::vector<AdapterDescriptor> SocketCanBackend::enumerate() {
                 d.has_wisp_ext = cls == 255 && sub == 0x57 && proto == 0x43;
             }
         }
+        d.supports_fd = d.supports_fd || d.has_wisp_ext || link_supports_fd(name);
         list.push_back(d);
     }
     return list;
@@ -108,8 +170,9 @@ void SocketCanBackend::close() {
         eventfd_write(s->wake, 1);
 }
 int SocketCanBackend::send(const CanFrame& f) {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     auto s = socket_;
+    lock.unlock();
     if (!s)
         return Disconnected;
     if (!valid_tx(f) || s->cfg.listen_only || (f.fd && !s->cfg.fd))
@@ -121,7 +184,39 @@ int SocketCanBackend::send(const CanFrame& f) {
         wire.flags = CANFD_BRS;
     std::copy_n(f.data.begin(), f.dlc, wire.data);
     int n = f.fd ? CANFD_MTU : CAN_MTU;
-    return write(s->fd, &wire, n) == n ? n : int(IoError);
+    using namespace std::chrono;
+    const auto deadline = steady_clock::now() + milliseconds(50);
+    pollfd fds[] = {{s->fd, POLLOUT, 0}, {s->wake, POLLIN, 0}};
+    do {
+        auto written = write(s->fd, &wire, n);
+        if (written >= 0)
+            return written == n ? n : int(IoError);
+        if (errno == EINTR)
+            continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOBUFS)
+            return IoError;
+        // A full qdisc can report POLLOUT even while writes still return ENOBUFS.
+        if (errno == ENOBUFS)
+            std::this_thread::sleep_until(std::min(deadline, steady_clock::now() + microseconds(250)));
+        for (;;) {
+            auto remaining = ceil<milliseconds>(deadline - steady_clock::now()).count();
+            if (remaining <= 0)
+                return Timeout;
+            int rc = poll(fds, 2, remaining);
+            if (rc < 0 && errno == EINTR)
+                continue;
+            if (rc < 0)
+                return IoError;
+            if (!rc)
+                return Timeout;
+            if (fds[1].revents)
+                return Cancelled;
+            if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))
+                return IoError;
+            break;
+        }
+    } while (steady_clock::now() < deadline);
+    return Timeout;
 }
 int SocketCanBackend::receive(CanFrame& f, uint32_t timeout) {
     std::unique_lock lock(mutex_);

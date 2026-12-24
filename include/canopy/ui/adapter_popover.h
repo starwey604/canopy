@@ -18,7 +18,7 @@ private:
     void enumerate();
     CanopySession& session_;
     std::vector<AdapterDescriptor> list_;
-    Gtk::DropDown adapter_, nominal_, data_;
+    Gtk::DropDown adapter_, nominal_, data_, nominal_sp_, data_sp_;
     Gtk::Switch fd_;
     Gtk::CheckButton listen_{"只听 (Listen-Only)"}, loop_{"回环 (Loopback)"};
     Gtk::Label actual_;

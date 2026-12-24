@@ -61,9 +61,10 @@ struct gs_host_frame {
 struct Timing {
     gs_device_bittiming wire;
     uint32_t actual_bitrate;
+    double actual_sample_point{};
 };
 std::optional<Timing> calculate_bittiming(uint32_t clock, const timing_limits&, uint32_t bitrate,
-                                          bool data_phase = false);
+                                          bool data_phase = false, double sample_point = 0.0);
 std::vector<uint8_t> serialize(const gs_host_frame&);
 std::optional<gs_host_frame> deserialize(std::span<const uint8_t>);
 } // namespace gs
@@ -80,6 +81,8 @@ public:
     const auto& limits() const { return limits_; }
     uint32_t actual_nominal_bitrate() const { return actual_nominal_; }
     uint32_t actual_data_bitrate() const { return actual_data_; }
+    double actual_nominal_sample_point() const { return actual_nominal_sp_; }
+    double actual_data_sample_point() const { return actual_data_sp_; }
     int send(const CanFrame&, uint32_t timeout_ms = 50);
     int receive(CanFrame&, uint32_t timeout_ms = 100);
     void cancel_io() { handle_->cancel_io(); }
@@ -89,6 +92,7 @@ private:
     gs::gs_device_config config_{};
     gs::gs_device_bt_const_extended limits_{};
     uint32_t actual_nominal_{}, actual_data_{}, flags_{}, next_echo_{};
+    double actual_nominal_sp_{}, actual_data_sp_{};
     bool running_{};
     uint64_t last_stamp_{};
     std::mutex mutex_;

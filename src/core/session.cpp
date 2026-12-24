@@ -453,8 +453,11 @@ struct CanopySession::Impl {
             if (gs) {
                 gs->start(cfg);
                 s.config.nominal_bitrate = gs->actual_nominal_bitrate();
-                if (cfg.fd)
+                s.config.nominal_sample_point = gs->actual_nominal_sample_point();
+                if (cfg.fd) {
                     s.config.data_bitrate = gs->actual_data_bitrate();
+                    s.config.data_sample_point = gs->actual_data_sample_point();
+                }
             }
             s.channel_started = true;
             s.diag.channel_started = true;

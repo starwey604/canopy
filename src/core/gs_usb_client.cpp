@@ -5,12 +5,16 @@
 #include <stdexcept>
 namespace canopy {
 namespace gs {
-std::optional<Timing> calculate_bittiming(uint32_t clock, const timing_limits& l, uint32_t rate, bool data) {
+std::optional<Timing> calculate_bittiming(uint32_t clock, const timing_limits& l, uint32_t rate,
+                                          bool data, double sample) {
     if (!rate || !clock || !l.brp_inc || !l.brp_min || l.brp_max > 65536 || !l.sjw_max || !l.tseg1_min ||
         !l.tseg2_min || l.tseg1_min > l.tseg1_max || l.tseg2_min > l.tseg2_max || l.tseg1_max > 65535 ||
         l.tseg2_max > 65535)
         return {};
-    const double sample = data ? 0.8 : rate > 800000 ? 0.75 : rate > 500000 ? 0.8 : 0.875;
+    if (sample == 0.0)
+        sample = data ? 0.75 : rate > 800000 ? 0.75 : rate > 500000 ? 0.8 : 0.875;
+    else if (!(sample > 0.5 && sample <= 0.95))
+        return {};
     std::optional<Timing> best;
     std::pair<double, double> score{0.05, 1.0};
     for (uint64_t brp = l.brp_min; brp <= l.brp_max; brp += l.brp_inc) {
@@ -29,7 +33,7 @@ std::optional<Timing> calculate_bittiming(uint32_t clock, const timing_limits& l
                 continue;
             uint32_t t1 = tq - 1 - b, t2 = b;
             best = Timing{{t1 / 2, t1 - t1 / 2, t2, std::min(l.sjw_max, t2), uint32_t(brp)},
-                          uint32_t(std::lround(actual))};
+                          uint32_t(std::lround(actual)), 1 - b / tq};
             score = candidate;
         }
     }
@@ -104,8 +108,10 @@ void GsUsbClient::start(CanBitrateConfig c) {
     auto& b = limits_.base;
     uint32_t flags = (c.fd ? unsigned(gs::Fd) : 0) | (c.listen_only ? 1 : 0) | (c.loopback ? 2 : 0) |
                      (b.feature & gs::HwTimestamp);
-    auto n = gs::calculate_bittiming(b.fclk_can, b.nominal, c.nominal_bitrate);
-    auto d = gs::calculate_bittiming(b.fclk_can, limits_.data, c.data_bitrate, true);
+    double nominal_sp = c.nominal_sample_point > 0 ? c.nominal_sample_point : c.fd ? 0.875 : 0.0;
+    auto n = gs::calculate_bittiming(b.fclk_can, b.nominal, c.nominal_bitrate, false, nominal_sp);
+    auto d = gs::calculate_bittiming(b.fclk_can, limits_.data, c.data_bitrate, true,
+                                     c.data_sample_point > 0 ? c.data_sample_point : 0.75);
     if ((flags & ~b.feature) || !n || (c.fd && !d))
         throw std::invalid_argument("Unsupported CAN mode or timing");
     stop();
@@ -116,6 +122,8 @@ void GsUsbClient::start(CanBitrateConfig c) {
     flags_ = flags;
     actual_nominal_ = n->actual_bitrate;
     actual_data_ = c.fd ? d->actual_bitrate : 0;
+    actual_nominal_sp_ = n->actual_sample_point;
+    actual_data_sp_ = c.fd ? d->actual_sample_point : 0;
     running_ = true;
 }
 void GsUsbClient::stop() {

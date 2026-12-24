@@ -31,6 +31,8 @@ constexpr bool valid_tx(const CanFrame& f) {
 struct CanBitrateConfig {
     uint32_t nominal_bitrate{1000000}, data_bitrate{5000000};
     bool fd{}, listen_only{}, loopback{};
+    double nominal_sample_point{}; // 0 = auto (FD: 0.875, Classic: bitrate-dependent)
+    double data_sample_point{};    // 0 = auto (0.75)
 };
 enum class CanBusState : uint8_t { ErrorActive, ErrorWarning, ErrorPassive, BusOff, Stopped };
 enum class BackendKind { VirtualWispCanFd, VirtualGenericGsUsb, UsbGsUsb, SocketCan, LibusbGsUsb = UsbGsUsb };

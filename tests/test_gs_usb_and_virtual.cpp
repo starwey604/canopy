@@ -48,6 +48,14 @@ int main() try {
     for (auto rate : {1000000u, 2000000u, 4000000u, 5000000u})
         CHECK(gs::calculate_bittiming(80000000, l.data, rate, true)->actual_bitrate == rate);
     CHECK(!gs::calculate_bittiming(48000000, l.data, 0));
+    for (double sp : {0.75, 0.80, 0.875}) {
+        auto timing = gs::calculate_bittiming(40000000, l.base.nominal, 1000000, false, sp);
+        CHECK(timing && timing->actual_bitrate == 1000000 && timing->actual_sample_point == sp);
+    }
+    auto data = gs::calculate_bittiming(40000000, l.data, 5000000, true);
+    CHECK(data && data->actual_bitrate == 5000000 && data->actual_sample_point == 0.75);
+    for (double sp : {0.4, 0.5, 1.0})
+        CHECK(!gs::calculate_bittiming(40000000, l.base.nominal, 1000000, false, sp));
     for (unsigned i = 0; i <= 15; ++i)
         CHECK(can_len_to_dlc(can_dlc_to_len(i)) == i);
     CanFrame f{.id = 0x123, .dlc = 8, .data = {1, 2, 3, 4, 5, 6, 7, 8}};
@@ -55,6 +63,7 @@ int main() try {
     CHECK(wire.size() == 24 && wire[0] == 0x44 && wire[3] == 0x11 && wire[4] == 0x23 && wire[5] == 1 &&
           wire[8] == 8 && wire[19] == 8);
     g.start();
+    CHECK(g.actual_nominal_sample_point() == 0.75);
     g.identify(true);
     g.identify(false);
     auto time = g.timestamp();
@@ -66,7 +75,10 @@ int main() try {
     CHECK(g.receive(rx) > 0 && rx.source == FrameSource::HostTx && rx.data == f.data &&
           rx.timestamp_us >= time);
     CHECK(g.receive(rx, 5) == Timeout);
-    g.start({.fd = true, .loopback = true});
+    g.start({.nominal_bitrate = 1000000, .data_bitrate = 5000000, .fd = true, .loopback = true});
+    CHECK(g.actual_nominal_bitrate() == 1000000 && g.actual_nominal_sample_point() == 0.875);
+    // The 48 MHz virtual device rounds the data phase to 10 quanta (7 before the sample).
+    CHECK(g.actual_data_sample_point() == 0.7);
     CHECK(g.actual_data_bitrate() == 4800000);
     f.id = 0x1234567;
     f.extended = f.fd = f.brs = true;
@@ -112,7 +124,9 @@ int main() try {
     }
     gh->close();
     CanopySession session(transport, {}, {}, 8);
-    CHECK(session.connect(id));
+    CHECK(session.connect(id, {.fd = true, .nominal_sample_point = 0.75, .data_sample_point = 0.80}));
+    auto cfg = session.snapshot().config;
+    CHECK(cfg.nominal_sample_point == 0.75 && cfg.data_sample_point == 0.80 && cfg.data_bitrate == 4800000);
     CHECK(!session.snapshot().has_wisp_ext && !session.snapshot().mcu_scheduler);
     CHECK(session.configure_slot(7, {f, 1000}));
     CHECK(session.control_slots(WISP_SCHED_START, 128));
