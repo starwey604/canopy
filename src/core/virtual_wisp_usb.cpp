@@ -63,6 +63,7 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
     struct Handle;
     VirtualProfile profile;
     TestGate gate;
+    bool link_diag_reply{};
     std::mutex mutex;
     std::condition_variable cv;
     bool connected{}, quitting{}, started{}, bus_off{}, identified{};
@@ -345,6 +346,7 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
     wisp_status_t get_link_diag(const link_diag_request_t& in, link_diag_t& out) noexcept override {
         if (in.channel)
             return WISP_BAD_PARAM;
+        link_diag_reply = true;
         out = {0,         uint8_t(state()),
                tec,       rec,
                started,   started,
@@ -531,8 +533,14 @@ struct VirtualWispUsbDevice::Impl::Handle final : IUsbDeviceHandle {
     }
     int control_transfer(uint8_t type, uint8_t op, uint16_t val, uint16_t index, uint8_t* data, uint16_t len,
                          uint32_t) override {
-        std::lock_guard lock(d->mutex);
-        return current() ? d->control(type, op, val, index, data, len) : int(Disconnected);
+        std::unique_lock lock(d->mutex);
+        int result = current() ? d->control(type, op, val, index, data, len) : int(Disconnected);
+        if (index == 1 && d->link_diag_reply) {
+            d->link_diag_reply = false;
+            lock.unlock(); // Delay this RPC response, not CAN traffic or unrelated USB endpoints.
+            d->gate.hit("link_diag_reply");
+        }
+        return result;
     }
     int bulk_in(uint8_t ep, uint8_t* p, int len, uint32_t timeout) override {
         std::unique_lock lock(d->mutex);

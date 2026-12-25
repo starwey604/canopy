@@ -110,7 +110,7 @@ struct CanopySession::Impl {
     uint64_t next_instance_id{1};
     uint64_t bus_stamp{}, bus_sampled_at{};
     std::array<Clock::time_point, 8> due{};
-    Clock::time_point diag_at{}, sample_start{}, publish_at{}, notify_at{};
+    Clock::time_point sample_start{}, publish_at{}, notify_at{};
     double busy_seconds{}, rx{}, tx{};
     std::vector<uint8_t> image;
     image_version_t expected{};
@@ -119,7 +119,19 @@ struct CanopySession::Impl {
     uint16_t expected_pid{};
     uint32_t seq{};
     Clock::time_point retry_at{}, deadline{};
-    std::jthread worker;
+    struct DiagnosticSample {
+        link_diag_t diag{};
+        std::array<std::optional<SlotState>, 8> slots{};
+        std::exception_ptr error;
+    };
+    std::mutex diag_ctrl_mu;
+    std::condition_variable_any diag_cv;
+    bool diag_allowed{}, diag_in_flight{};
+    unsigned diag_pause_depth{}; // owner thread only
+    link_diag_t diag_baseline{};
+    uint8_t last_sampled_mask{}; // stop_all clears the live mask before the final slot counts arrive
+    std::optional<DiagnosticSample> pending_diag;
+    std::jthread diag_worker, worker;
 
     Impl(std::shared_ptr<IUsbTransport> u, std::shared_ptr<VirtualWispUsbDevice> demo,
          std::shared_ptr<ISocketCanBackend> sock, size_t cap, std::shared_ptr<ISlcanBackend> serial,
@@ -138,6 +150,7 @@ struct CanopySession::Impl {
             demos =
                 demo ? std::make_shared<VirtualUsbTransport>(demo) : std::make_shared<VirtualUsbTransport>();
         publish();
+        diag_worker = std::jthread([this](std::stop_token stop) { poll_diagnostics(stop); });
         worker = std::jthread([this] { run(); });
         worker_id = worker.get_id();
     }
@@ -502,6 +515,7 @@ struct CanopySession::Impl {
         }
     }
     void stop_all(const char* reason, bool all) {
+        DiagPauseGuard guard(*this);
         bool ok = true;
         for (auto& slot : s.slots)
             slot.active = false;
@@ -536,6 +550,7 @@ struct CanopySession::Impl {
         }
     }
     void teardown() {
+        DiagPauseGuard guard(*this);
         ++safety_epoch;
         stop_reader();
         if (gs && handle->is_open() && s.channel_started) {
@@ -560,6 +575,7 @@ struct CanopySession::Impl {
         s.connected = s.channel_started = s.has_wisp_ext = s.mcu_scheduler = false;
         s.diag = {};
         s.diag.can_state = uint8_t(CanBusState::Stopped);
+        last_sampled_mask = 0;
         s.slots = {};
         for (auto& [id, d] : drivers)
             d->on_disconnect();
@@ -569,6 +585,7 @@ struct CanopySession::Impl {
         changed = true;
     }
     void disconnect() {
+        DiagPauseGuard guard(*this);
         if (s.connected) {
             try {
                 stop_all("断连已自动失能", false);
@@ -615,6 +632,7 @@ struct CanopySession::Impl {
         return info;
     }
     void sync_clock() {
+        DiagPauseGuard guard(*this);
         require(bool(native), "Clock sync requires WispNative");
         auto est = native->sync_clock(8);
         s.clock_synced = est.has_lock();
@@ -653,8 +671,8 @@ struct CanopySession::Impl {
             mode = mode | Mode::ListenOnly;
         native->start(mode);
     }
-    SlotState slot_state(uint8_t i) {
-        bool active = s.diag.sched_active_mask & (1 << i);
+    SlotState slot_state(uint8_t i, uint8_t active_mask) {
+        bool active = active_mask & (1 << i);
         if (native) {
             auto status = native->get_slot(i);
             auto f = from_sdk(status.cfg.frame);
@@ -665,50 +683,124 @@ struct CanopySession::Impl {
         auto status = ext->sched_get(i);
         return {{slot_frame(status.cfg), status.cfg.period_us}, active, status.tx_ok, status.tx_err};
     }
-    void read_slots() {
-        if (!s.mcu_scheduler)
-            return;
-        s.diag = link_diag();
-        for (int i = 0; i < 8; ++i) {
-            if (emergency || shutdown)
-                return;
-            auto status = slot_state(i);
-            auto& slot = s.slots[i];
-            uint32_t delta = status.tx_ok - slot.tx_ok;
-            if (status.tx_ok < slot.tx_ok && delta > 0x80000000u)
-                delta = status.tx_ok;
-            slot = status;
-            // A reconnect establishes a baseline, not new transmissions.
-            if (s.connected && (slot.active || delta || slot.tx_err)) {
-                auto f = slot.cfg.frame;
-                // Sampled completions have no echo. Advance the latest bus timestamp
-                // by elapsed host time, retaining the reader's extended timestamp epoch.
-                f.timestamp_us = bus_stamp + (now_us() - bus_sampled_at);
-                observe(f, delta, status.cfg.period_us / 1000.);
-            }
+    void apply_slot(unsigned i, const SlotState& status) {
+        auto& slot = s.slots[i];
+        uint32_t delta = status.tx_ok - slot.tx_ok;
+        if (status.tx_ok < slot.tx_ok && delta > 0x80000000u)
+            delta = status.tx_ok;
+        slot = status;
+        // A reconnect establishes a baseline, not new transmissions.
+        if (s.connected && (slot.active || delta || slot.tx_err)) {
+            auto f = slot.cfg.frame;
+            // Sampled completions have no echo. Advance the latest bus timestamp
+            // by elapsed host time, retaining the reader's extended timestamp epoch.
+            f.timestamp_us = bus_stamp + (now_us() - bus_sampled_at);
+            observe(f, delta, status.cfg.period_us / 1000.);
         }
-        changed = true;
     }
-    void diagnostics() {
+    // A full refresh establishes all slot configurations. Background polls also
+    // read a newly stopped slot once, to capture its final completion counters.
+    DiagnosticSample collect_diagnostics(link_diag_t baseline, bool full) {
+        DiagnosticSample result;
+        result.diag = baseline;
         if (ext || native) {
-            if (s.mcu_scheduler)
-                read_slots();
-            else if (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG)
-                s.diag = link_diag();
-            if (emergency || shutdown)
-                return;
-            s.device_info = device_info();
-            s.device_alias = s.device_info.has_alias ? s.device_info.alias.data : "";
-            if (s.capabilities.caps_flags & WISP_CAP_FW_OTA)
-                s.ota_info = ota_info();
+            require(!ext || ext->is_open(), "Wisp Extension disconnected");
+            if (s.mcu_scheduler || (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG))
+                result.diag = link_diag();
+            if (s.mcu_scheduler) {
+                auto mask = full ? 0xff : baseline.sched_active_mask | result.diag.sched_active_mask;
+                for (unsigned i = 0; i < result.slots.size() && !emergency && !shutdown; ++i)
+                    if (mask & (1u << i))
+                        result.slots[i] = slot_state(i, result.diag.sched_active_mask);
+            }
         } else if (gs && (gs->limits().base.feature & gs::State)) {
             auto st = gs->state();
-            s.diag.can_state = st.state;
-            s.diag.tx_err_cnt = st.txerr;
-            s.diag.rx_err_cnt = st.rxerr;
+            result.diag.can_state = st.state;
+            result.diag.tx_err_cnt = st.txerr;
+            result.diag.rx_err_cnt = st.rxerr;
         }
-        diag_at = Clock::now() + 500ms;
+        return result;
+    }
+    void apply_diagnostics(const DiagnosticSample& result) {
+        if (result.error)
+            std::rethrow_exception(result.error);
+        s.diag = result.diag;
+        last_sampled_mask = s.diag.sched_active_mask;
+        for (unsigned i = 0; i < result.slots.size(); ++i)
+            if (result.slots[i])
+                apply_slot(i, *result.slots[i]);
         changed = true;
+    }
+    void read_slots() { apply_diagnostics(collect_diagnostics(s.diag, true)); }
+    void refresh_metadata() {
+        if (!ext && !native)
+            return;
+        s.device_info = device_info();
+        s.device_alias = s.device_info.has_alias ? s.device_info.alias.data : "";
+        if (s.capabilities.caps_flags & WISP_CAP_FW_OTA)
+            s.ota_info = ota_info();
+    }
+    // Only the owner can change the transport or issue explicit EP0 commands.
+    // Wait for the borrowed transport, then invalidate any pre-command sample.
+    struct DiagPauseGuard {
+        Impl& p;
+        explicit DiagPauseGuard(Impl& p) : p(p) {
+            if (p.diag_pause_depth++ != 0)
+                return;
+            std::unique_lock lock(p.diag_ctrl_mu);
+            p.diag_allowed = false;
+            p.diag_cv.notify_all();
+            p.diag_cv.wait(lock, [&] { return !p.diag_in_flight; });
+            p.pending_diag.reset();
+        }
+        ~DiagPauseGuard() {
+            if (--p.diag_pause_depth != 0)
+                return;
+            std::lock_guard lock(p.diag_ctrl_mu);
+            p.diag_baseline = p.s.diag;
+            p.diag_baseline.sched_active_mask = p.last_sampled_mask;
+            p.diag_allowed = p.s.connected && !p.upgrading() && !p.shutdown &&
+                             (p.native || p.ext || (p.gs && (p.gs->limits().base.feature & gs::State)));
+            p.diag_cv.notify_all();
+        }
+    };
+    void poll_diagnostics(std::stop_token stop) {
+        std::unique_lock lock(diag_ctrl_mu);
+        auto due_at = Clock::now() + 500ms;
+        while (!stop.stop_requested() && diag_cv.wait(lock, stop, [&] { return diag_allowed && !pending_diag; })) {
+            if (diag_cv.wait_until(lock, stop, due_at, [&] { return !diag_allowed; }) ||
+                stop.stop_requested())
+                continue;
+            diag_in_flight = true;
+            auto baseline = diag_baseline;
+            lock.unlock();
+            DiagnosticSample sample;
+            try {
+                sample = collect_diagnostics(baseline, false);
+            } catch (...) {
+                sample.error = std::current_exception();
+            }
+            lock.lock();
+            pending_diag = std::move(sample);
+            due_at = Clock::now() + 500ms;
+            diag_in_flight = false;
+            diag_cv.notify_all();
+            wake.notify_all();
+        }
+    }
+    void drain_diagnostics() {
+        std::optional<DiagnosticSample> sample;
+        {
+            std::lock_guard lock(diag_ctrl_mu);
+            if (!pending_diag)
+                return;
+            sample = std::exchange(pending_diag, std::nullopt);
+            diag_baseline = sample->diag;
+            diag_cv.notify_all();
+        }
+        apply_diagnostics(*sample);
+        if ((s.capabilities.caps_flags & WISP_CAP_LINK_DIAG) && s.channel_started && !s.diag.channel_started)
+            throw std::runtime_error("CAN channel stopped");
     }
     void attach(const std::string& id, CanBitrateConfig cfg) {
         require(cfg.nominal_bitrate && (!cfg.fd || cfg.data_bitrate), "Invalid bitrate");
@@ -718,6 +810,7 @@ struct CanopySession::Impl {
         attach(*it, cfg);
     }
     void attach(const AdapterDescriptor& adapter, CanBitrateConfig cfg) {
+        DiagPauseGuard guard(*this);
         const auto& id = adapter.id;
         s.adapter = adapter;
         s.config = cfg;
@@ -778,7 +871,8 @@ struct CanopySession::Impl {
             s.channel_started = true;
             s.diag.channel_started = true;
             s.diag.can_state = 0;
-            diagnostics();
+            read_slots();
+            refresh_metadata();
             bus_sampled_at = now_us();
             bus_stamp = native || (gs && (gs->limits().base.feature & gs::HwTimestamp))
                             ? s.device_info.timestamp_us
@@ -798,6 +892,7 @@ struct CanopySession::Impl {
         }
     }
     void slots(sched_action_t action, uint8_t mask) {
+        DiagPauseGuard guard(*this);
         require(s.connected && action >= 0 && action <= 2, "Invalid scheduler action");
         if (action == WISP_SCHED_START) {
             require(s.channel_started && !s.config.listen_only && !lost && !emergency, "CAN unavailable");
@@ -850,10 +945,12 @@ struct CanopySession::Impl {
         return next;
     }
     void begin(std::vector<uint8_t> bytes, bool perm, bool auto_stop) {
+        DiagPauseGuard guard(*this);
         auto header = parse_mcuboot_image(bytes);
         require(bool(header), "Invalid MCUboot image");
         require((native || ext) && (s.capabilities.caps_flags & WISP_CAP_FW_OTA), "Firmware OTA unavailable");
-        diagnostics();
+        read_slots();
+        refresh_metadata();
         require(s.ota_info.img_confirmed && !s.ota_info.reboot_pending, "Confirm the running image first");
         require(bytes.size() <= s.ota_info.max_image_bytes && s.ota_info.max_chunk_bytes >= 192,
                 "Image or chunk exceeds device limits");
@@ -886,9 +983,19 @@ struct CanopySession::Impl {
         s.ota_total = image.size();
         s.ota_phase = OtaPhase::Uploading;
         s.banner = "固件传输中";
-        s.ota_info.state = WISP_OTA_RECEIVING;
-        s.ota_info.expected_size = image.size();
-        s.ota_info.bytes_written = 0;
+        if (ext) {
+            try {
+                s.ota_info = ota_info();
+            } catch (...) {
+                cancel_upload = true; // upload() must abort the transaction we just started.
+                throw;
+            }
+        } else {
+            // The native SDK starts the transaction inside ota_flash().
+            s.ota_info.state = WISP_OTA_RECEIVING;
+            s.ota_info.expected_size = image.size();
+            s.ota_info.bytes_written = 0;
+        }
     }
     void upload() {
         bool finished = false;
@@ -909,10 +1016,11 @@ struct CanopySession::Impl {
             }
         }
         if (!finished && (cancel_upload || shutdown)) {
+            DiagPauseGuard guard(*this);
             if (ext)
                 ext->ota_abort();
             image.clear();
-            s.ota_info = ota_info();
+            refresh_metadata();
             s.ota_phase = OtaPhase::Aborted;
             s.banner = "升级已取消";
             return;
@@ -939,6 +1047,7 @@ struct CanopySession::Impl {
         deadline = retry_at + 20s;
     }
     void reconnect() {
+        DiagPauseGuard guard(*this);
         auto previous = s.adapter;
         auto cfg = s.config;
         bool found = false;
@@ -1027,7 +1136,7 @@ struct CanopySession::Impl {
                         changed = true;
                     }
                 } else if (s.connected) {
-                    if (lost || (handle && !handle->is_open()) || (ext && !ext->is_open())) {
+                    if (lost || (handle && !handle->is_open())) {
                         disconnect();
                         s.banner = "连接已断开";
                     } else {
@@ -1035,12 +1144,7 @@ struct CanopySession::Impl {
                         sample(now);
                         next = schedule(now);
                         next = std::min(next, control_due);
-                        if (now >= diag_at && !emergency) {
-                            diagnostics();
-                            if ((native || ext) && (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG) &&
-                                s.channel_started && !s.diag.channel_started)
-                                throw std::runtime_error("CAN channel stopped");
-                        }
+                        drain_diagnostics();
                     }
                 }
             } catch (const std::exception& e) {
@@ -1077,6 +1181,8 @@ struct CanopySession::Impl {
                 wake.wait_until(lock, next);
         }
         disconnect();
+        diag_worker.request_stop();
+        diag_worker.join();
         for (auto& task : commands)
             task(); // release pending synchronous callers
         commands.clear();
@@ -1170,6 +1276,7 @@ bool CanopySession::send_frame(CanFrame f) {
 bool CanopySession::configure_slot(uint8_t i, SlotConfig cfg) {
     auto& p = *impl_;
     return p.command([&] {
+        Impl::DiagPauseGuard guard(p);
         require(p.s.connected && i < 8 && valid_period(cfg.period_us) && valid_tx(cfg.frame) &&
                     (!cfg.frame.fd || p.s.config.fd),
                 "Invalid slot");
@@ -1187,7 +1294,9 @@ bool CanopySession::control_slots(sched_action_t a, uint8_t mask) {
 }
 bool CanopySession::refresh_scheduler() {
     return impl_->command([&] {
+        Impl::DiagPauseGuard guard(*impl_);
         require(impl_->s.connected, "Disconnected");
+        impl_->refresh_metadata();
         impl_->read_slots();
     });
 }
@@ -1269,6 +1378,7 @@ bool CanopySession::trigger_estop() {
 bool CanopySession::set_device_alias(const std::string& alias) {
     auto& p = *impl_;
     return p.command([&] {
+        Impl::DiagPauseGuard guard(p);
         require(p.s.has_wisp_ext && (p.s.capabilities.caps_flags & WISP_CAP_ALIAS_STORE),
                 "Alias unavailable");
         if (p.native)
@@ -1280,14 +1390,15 @@ bool CanopySession::set_device_alias(const std::string& alias) {
                     "Alias must be at most 32 bytes");
             p.ext->device_control(req);
         }
-        p.s.device_info = p.device_info();
-        p.s.adapter.alias = p.s.device_alias = p.s.device_info.has_alias ? p.s.device_info.alias.data : "";
+        p.refresh_metadata();
+        p.s.adapter.alias = p.s.device_alias;
         p.s.banner = "设备别名已保存";
     });
 }
 bool CanopySession::identify_device(uint16_t duration_ms) {
     auto& p = *impl_;
     return p.command([&] {
+        Impl::DiagPauseGuard guard(p);
         require(p.s.has_wisp_ext, "Identify unavailable");
         if (p.native)
             p.native->identify(duration_ms);
@@ -1317,12 +1428,13 @@ bool CanopySession::start_ota(std::vector<uint8_t> bytes, bool perm, bool auto_s
 bool CanopySession::confirm_ota() {
     auto& p = *impl_;
     return p.command([&] {
+        Impl::DiagPauseGuard guard(p);
         require(p.native || p.ext, "No Wisp Extension");
         if (p.native)
             p.native->ota_confirm();
         else
             p.ext->ota_confirm();
-        p.diagnostics();
+        p.refresh_metadata();
         require(p.s.ota_info.img_confirmed, "Confirmation failed");
         p.s.banner = "固件已确认";
     });

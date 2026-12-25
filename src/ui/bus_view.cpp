@@ -362,7 +362,6 @@ void BusView::refilter() {
     if (keep != visible.size() || keep != model_->get_n_items())
         model_->splice(keep, model_->get_n_items() - keep, {visible.begin() + keep, visible.end()});
     empty_state_.set_visible(visible.empty());
-    inspect();
 }
 void BusView::aggregate(const SessionSnapshot& s) {
     auto* root = dynamic_cast<Gtk::Widget*>(get_root());
@@ -391,22 +390,26 @@ void BusView::aggregate(const SessionSnapshot& s) {
         refilter();
 }
 void BusView::trace(const SessionSnapshot& s) {
+    constexpr size_t max_trace_view = 2000;
     if (cursor_ >= s.trace_sequence)
         return;
-    auto frames = session_.trace_since(cursor_, s);
+    auto window = std::min<uint64_t>(max_trace_view, s.trace_size);
+    auto before_window = s.trace_sequence - window;
+    auto frames = session_.trace_since(std::max(cursor_, before_window), s);
     cursor_ = s.trace_sequence;
     uint64_t seq = cursor_ - frames.size();
+    auto adj = scroll_.get_vadjustment();
+    bool follow = adj->get_upper() - adj->get_page_size() - adj->get_value() < 4;
     unsigned remove = 0;
-    while (!items_.empty() && items_.front()->row.count + s.trace_size <= cursor_) {
+    while (!items_.empty() && items_.front()->row.count <= before_window) {
         if (matches(items_.front()))
             ++remove;
         items_.pop_front();
     }
     if (remove)
         model_->splice(0, remove, {});
-    auto adj = scroll_.get_vadjustment();
-    bool follow = adj->get_upper() - adj->get_page_size() - adj->get_value() < 4;
     std::vector<Item> added;
+    added.reserve(frames.size());
     for (auto& f : frames) {
         auto item = Glib::make_refptr_for_instance(new FrameItem);
         item->trace = true;
@@ -442,13 +445,14 @@ void BusView::update(const SessionSnapshot& s) {
         text(cached_, std::format("+{} 帧已缓存", s.trace_sequence - frozen_));
     else if (stream_.get_active())
         trace(s);
-    else
+    else {
         aggregate(s);
+        inspect(); // Aggregate items change in place; trace items are immutable.
+    }
     cached_.set_visible(pause_.get_active());
     text(empty_, !s.connected      ? "从左上角连接适配器，或选择 Virtual WispCAN FD (Demo) 体验虚拟总线"
                  : filter_.empty() ? "等待 CAN 帧…"
                                    : "无匹配帧");
     empty_state_.set_visible(!model_->get_n_items());
-    inspect();
 }
 } // namespace canopy::ui

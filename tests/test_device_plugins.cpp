@@ -104,6 +104,7 @@ void discovery_binding() {
 
 struct Counters {
     std::atomic_uint ticks{}, snapshots{};
+    std::atomic<double> max_gap{};
 };
 class Controller final : public IDeviceDriver {
     Counters& counts_;
@@ -130,6 +131,7 @@ public:
     void tick(double dt, TxBusContext& bus) override {
         CHECK(dt >= 1e-5 && dt <= 0.05);
         if (active_) {
+            counts_.max_gap = std::max(counts_.max_gap.load(), dt);
             stage(bus, slot_.offset + 1);
             ++counts_.ticks;
         }
@@ -180,6 +182,25 @@ void periodic() {
     std::cout << "Two controllers: " << (family->counts.ticks - before) / (2 * seconds)
               << " cycles/s per driver\n";
     CHECK(family->counts.snapshots - snapshots < 30);
+    // Hold the first periodic EP0 transfer across several publications. A fast
+    // virtual RPC alone would not distinguish polling on the control thread.
+    auto demo = usb->device();
+    demo->gate().arm("link_diag_reply");
+    demo->inject_rx_overruns(7);
+    CHECK(demo->gate().wait_until_hit("link_diag_reply", 2s));
+    CHECK(session.snapshot().diag.rx_overruns < 7);
+    auto sequence = session.snapshot().trace_sequence;
+    before = family->counts.ticks.load();
+    start = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(170ms);
+    seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    auto rate = (family->counts.ticks - before) / (2 * seconds);
+    CHECK(session.snapshot().trace_sequence > sequence);
+    demo->gate().release("link_diag_reply");
+    eventually([&] { return session.snapshot().diag.rx_overruns >= 7; });
+    std::cout << "During delayed diagnostics: " << rate << " cycles/s per driver; max gap "
+              << family->counts.max_gap.load() * 1000 << " ms\n";
+    CHECK(rate > 900 && family->counts.max_gap < 0.025);
     CHECK(session.trigger_estop());
     auto stopped = usb->device()->bus_tx_count();
     eventually([&] {
