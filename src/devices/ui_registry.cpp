@@ -1,6 +1,7 @@
 #include "canopy/ui/device_ui.h"
 namespace canopy::ui {
 std::shared_ptr<const IDeviceUiPlugin> make_damiao_ui();
+std::shared_ptr<const IDeviceUiPlugin> make_dji_rm_ui();
 void DeviceUiRegistry::register_plugin(std::shared_ptr<const IDeviceUiPlugin> p) {
     if (!p || find(p->family_id()))
         throw std::invalid_argument("Invalid or duplicate UI plugin");
@@ -16,6 +17,7 @@ const DeviceUiRegistry& default_device_ui_registry() {
     static const auto r = [] {
         DeviceUiRegistry reg;
         reg.register_plugin(make_damiao_ui());
+        reg.register_plugin(make_dji_rm_ui());
         return reg;
     }();
     return r;

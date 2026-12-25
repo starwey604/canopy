@@ -16,7 +16,7 @@ if(CANOPY_BUILD_GUI AND CANOPY_BUILD_UI_TESTS)
     set_tests_properties(ui test_ui_workbench PROPERTIES TIMEOUT 40 SKIP_RETURN_CODE 77)
 endif()
 
-foreach(test IN ITEMS test_device_plugins test_slcan test_astrial_adapter test_wisp_ext_rpc test_gs_usb_and_virtual test_session_motors_and_ota)
+foreach(test IN ITEMS test_dji_rm test_device_plugins test_slcan test_astrial_adapter test_wisp_ext_rpc test_gs_usb_and_virtual test_session_motors_and_ota)
     add_executable(${test} ${test}.cpp)
     target_link_libraries(${test} PRIVATE canopy_core)
     canopy_target(${test})
@@ -34,3 +34,4 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 target_sources(test_device_plugins PRIVATE allocation_counter.cpp)
+target_sources(test_dji_rm PRIVATE allocation_counter.cpp)

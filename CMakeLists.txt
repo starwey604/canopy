@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.25)
 include(cmake/CheckToolchain.cmake)
 project(Canopy VERSION 0.1.0 LANGUAGES C CXX)
 
@@ -16,6 +16,14 @@ option(CANOPY_BUILD_UI_TESTS "Include GTK tests when building the GUI and tests"
 set(CANOPY_ASTRIAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../astrial" CACHE PATH "Astrial source checkout")
 set(CANOPY_WIRELINK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../wirelink" CACHE PATH "Wirelink source checkout")
 set(CANOPY_WISP_EXT_SCHEMA "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wisp_ext.wl" CACHE FILEPATH "WispCAN schema")
+
+include(FetchContent)
+FetchContent_Declare(OnePID
+    GIT_REPOSITORY https://github.com/RoboMaster-DLMU-CONE/OnePID.git
+    GIT_TAG 513b95a148fa1cf48ec346e2fe27bd6780a5b942
+    GIT_SHALLOW TRUE
+    EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(OnePID)
 
 include(cmake/FindDependencies.cmake)
 if(NOT WIRELINK_WLC_EXECUTABLE)
@@ -91,6 +99,8 @@ add_library(canopy_core STATIC
     src/core/version.cpp
     src/core/session.cpp
     src/devices/registry.cpp
+    src/devices/dji_rm/dji_driver.cpp
+    src/devices/dji_rm/dji_virtual.cpp
     src/devices/damiao/damiao_driver.cpp
     src/devices/damiao/damiao_virtual.cpp
     src/core/astrial_usb_transport.cpp
@@ -107,7 +117,7 @@ target_include_directories(canopy_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gene
 target_include_directories(canopy_core PUBLIC include)
 target_link_libraries(canopy_core
     PUBLIC canopy_wisp_protocol Wirelink::cpp_usb_ctrl Threads::Threads
-    PRIVATE wispcan::wispcan canopy_wisp_ctrl_device astrial::usb astrial::serial nlohmann_json::nlohmann_json)
+    PRIVATE OnePID::OnePID wispcan::wispcan canopy_wisp_ctrl_device astrial::usb astrial::serial nlohmann_json::nlohmann_json)
 canopy_target(canopy_core)
 if(WIN32)
     target_link_libraries(canopy_core PRIVATE winmm)
@@ -132,6 +142,7 @@ if(CANOPY_BUILD_GUI)
         src/ui/tx_pane.cpp
         src/ui/devices_view.cpp
         src/devices/ui_registry.cpp
+        src/devices/dji_rm/dji_card.cpp
         src/devices/damiao/damiao_card.cpp
         src/ui/dual_track_slider.cpp
         src/ui/diagnostics_panel.cpp

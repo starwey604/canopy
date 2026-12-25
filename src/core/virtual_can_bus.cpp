@@ -3,11 +3,31 @@
 namespace canopy {
 VirtualCanBus::VirtualCanBus(unsigned hz) {
     add_node(make_virtual_damiao_node(hz));
+    add_node(make_virtual_dji_bus_node(hz));
 }
 void VirtualCanBus::add_node(std::unique_ptr<IVirtualBusNode> node) {
     if (!node)
         throw std::invalid_argument("Missing virtual node");
     nodes_.push_back(std::move(node));
+}
+bool VirtualCanBus::inject_dji_fault(uint32_t rx_id, uint8_t code) {
+    for (auto& n : nodes_)
+        if (auto* d = dynamic_cast<VirtualDjiNode*>(n.get()); d && d->inject_fault(rx_id, code))
+            return true;
+    return false;
+}
+bool VirtualCanBus::set_dji_gm6020_mode(uint8_t id, DjiDriveMode mode) {
+    for (auto& n : nodes_)
+        if (auto* d = dynamic_cast<VirtualDjiNode*>(n.get()); d && d->set_gm_mode(id, mode))
+            return true;
+    return false;
+}
+uint64_t VirtualCanBus::dji_voltage_warnings() const {
+    uint64_t count = 0;
+    for (auto& n : nodes_)
+        if (auto* d = dynamic_cast<VirtualDjiNode*>(n.get()))
+            count += d->voltage_warnings();
+    return count;
 }
 void VirtualCanBus::advance(double dt) {
     for (auto& n : nodes_)

@@ -4,6 +4,7 @@
 #include "canopy/ui/diagnostics_panel.h"
 #include "canopy/ui/dual_track_slider.h"
 #include "gtk_test_helpers.h"
+#include "canopy/devices/dji_rm.h"
 #include <gtkmm/headerbar.h>
 #include <gtkmm/image.h>
 #include <gtkmm/settings.h>
@@ -110,7 +111,7 @@ int main() try {
         wait([&] { return snap().connected && stop.is_sensitive(); });
     };
     connect(0);
-    wait([&] { return wisp->get_mapped() && contains(view, "0x011") && model->get_n_items() == 3; });
+    wait([&] { return wisp->get_mapped() && contains(view, "0x011") && model->get_n_items() == 6; });
     CHECK(snap().has_wisp_ext && snap().config.fd && demo->bus_tx_count() == 0);
     auto first = model->get_object(0);
     settle();
@@ -130,7 +131,7 @@ int main() try {
     search.set_text("host tx");
     wait([&] { return model->get_n_items() == 0; });
     search.set_text("");
-    wait([&] { return model->get_n_items() == 3; });
+    wait([&] { return model->get_n_items() == 6; });
     click(bus, "详情");
     wait([&] { return contains(bus, "达妙 MIT") && contains(bus, "B0"); });
     click(bus, "详情");
@@ -175,7 +176,7 @@ int main() try {
     CHECK(snap().motors.empty());
     form.popdown();
     popup_closed(form);
-    wait([&] { return contains(devices, "被动发现 3 台"); });
+    wait([&] { return contains(devices, "被动发现 7 个候选"); });
     click(devices, "绑定 DM4310 #1 (0x01/0x11)");
     wait([&] { return contains(devices, "未使能"); });
     CHECK(contains(stop, "电机急停 (全部失能)") && !stop.has_css_class("canopy-estop-armed"));
@@ -203,9 +204,20 @@ int main() try {
         return l.get_mapped() && l.has_css_class("canopy-banner-warn");
     }));
     CHECK(!snap().motors[1].enabled && !snap().motors[2].enabled);
+    auto* dji = find<DeviceCardBase>(devices, [](auto& card) { return contains(card, "M3508"); });
+    CHECK(dji && snap().devices.size() == 5);
+    widget<Gtk::DropDown>(*dji).set_selected(1);
+    click(*dji, "使能");
+    wait([&] {
+        for (auto& dev : snap().devices)
+            if (dev.model == "C620/M3508")
+                return dev.enabled &&
+                       std::static_pointer_cast<const DjiState>(dev.state)->mode == DjiControlMode::Velocity;
+        return false;
+    });
     screenshot(window, "devices_dark.png");
     click(stop);
-    CHECK(snap().estop_count == 1 && !snap().motors[0].enabled);
+    CHECK(snap().estop_count == 1 && std::ranges::none_of(snap().devices, &DeviceInstanceSnapshot::enabled));
     wait([&] { return contains(devices, "急停已失能") && !stop.has_css_class("canopy-estop-armed"); });
     CHECK(!snap().motors[0].enabled && !snap().slots[0].active && !scale.is_sensitive());
     theme(window, false);

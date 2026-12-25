@@ -217,7 +217,7 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
             if (!connected && !ota.reboot_pending)
                 cv.wait(lock);
             else
-                cv.wait_for(lock, active ? 250us : 1ms);
+                cv.wait_for(lock, (active || (started && hz >= 500)) ? 250us : 1ms);
         }
     }
     int control(uint8_t type, uint8_t op, uint16_t value, uint16_t index, uint8_t* data, uint16_t len) {
@@ -629,6 +629,18 @@ void VirtualWispUsbDevice::set_telemetry_hz(unsigned hz) {
     std::lock_guard lock(impl_->mutex);
     impl_->hz = hz;
     impl_->bus.set_telemetry_hz(hz);
+}
+bool VirtualWispUsbDevice::inject_dji_fault(uint32_t rx_id, uint8_t code) {
+    std::lock_guard lock(impl_->mutex);
+    return impl_->bus.inject_dji_fault(rx_id, code);
+}
+bool VirtualWispUsbDevice::set_dji_gm6020_mode(uint8_t id, DjiDriveMode mode) {
+    std::lock_guard lock(impl_->mutex);
+    return impl_->bus.set_dji_gm6020_mode(id, mode);
+}
+uint64_t VirtualWispUsbDevice::dji_voltage_warnings() const {
+    std::lock_guard lock(impl_->mutex);
+    return impl_->bus.dji_voltage_warnings();
 }
 void VirtualWispUsbDevice::add_node(std::unique_ptr<IVirtualBusNode> node) {
     std::lock_guard lock(impl_->mutex);

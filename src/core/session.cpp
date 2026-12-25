@@ -275,7 +275,7 @@ struct CanopySession::Impl {
         FrameKey key{f.id, f.extended, f.source, f.slot_index};
         auto [it, fresh] = index.try_emplace(key, s.rows.size());
         if (fresh)
-            s.rows.emplace_back();
+            s.rows.emplace_back().decoded_summary.reserve(128);
         auto& row = s.rows[it->second];
         row.key = key;
         auto now = now_us();
@@ -300,6 +300,9 @@ struct CanopySession::Impl {
                 decoded |= d->on_rx_frame(f, row.decoded_summary);
             if (!decoded)
                 registry.decode_frame_summary(f, row.decoded_summary);
+        } else if (f.source == FrameSource::HostTx) {
+            row.decoded_summary.clear();
+            registry.decode_frame_summary(f, row.decoded_summary);
         }
         if (f.source == FrameSource::McuSlot) {
             auto& slot = s.slots.at(f.slot_index);
@@ -485,6 +488,9 @@ struct CanopySession::Impl {
         require(s.channel_started && !s.config.listen_only && !lost, "CAN unavailable");
         auto bus = context();
         require(op(driver, bus), "Device rejected command");
+        for (auto& [key, d] : drivers)
+            if (key != id)
+                d->restage_shared(bus);
         try {
             require(bus.flush(), "Device transmit failed");
         } catch (...) {

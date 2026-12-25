@@ -28,6 +28,9 @@ void compositor() {
     for (unsigned id = 0; id < 16; ++id)
         CHECK(bus.stage_shared_slot(id, 0, a));
     CHECK(!bus.stage_shared_slot(16, 0, a) && bus.flush() && sent.size() == 16);
+    for (unsigned id = 0; id <= 16; ++id)
+        bus.stage_required_slot(id, 0, a);
+    CHECK(!bus.flush() && sent.size() == 16 && bus.flush());
 }
 void damiao() {
     auto family = make_damiao_family();
@@ -67,6 +70,8 @@ void virtual_nodes() {
     bus.add_node(make_virtual_damiao_node(20));
     unsigned responses{};
     auto emit = [&](const CanFrame& f) {
+        if (f.id >= 0x201 && f.id <= 0x20b)
+            return; // Count Damiao nodes only.
         CHECK(f.id >= 0x11 && f.id <= 0x13);
         ++responses;
     };
@@ -87,12 +92,12 @@ void discovery_binding() {
     auto usb = std::make_shared<VirtualUsbTransport>();
     CanopySession session(usb);
     CHECK(session.connect("virtual://wispcan-fd"));
-    eventually([&] { return session.snapshot().discoveries.size() == 3; });
+    eventually([&] { return session.snapshot().discoveries.size() == 7; });
     auto c = session.snapshot().discoveries.front();
     auto id = session.bind_discovery(c);
     auto s = session.snapshot();
     CHECK(id && s.devices.size() == 1 && !s.devices[0].enabled && s.devices[0].instance_id == id);
-    CHECK(s.discoveries.size() == 3 && s.discovered_devices.size() == 3 && s.discoveries.front().bound);
+    CHECK(s.discoveries.size() == 7 && s.discovered_devices.size() == 3 && s.discoveries.front().bound);
     CHECK(session.unbind_device(id) && !session.snapshot().discoveries.front().bound);
     CHECK(usb->device()->bus_tx_count() == 0);
 }

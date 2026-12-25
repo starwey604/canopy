@@ -1,3 +1,4 @@
+#include "canopy/devices/dji_rm.h"
 #include "canopy/devices/damiao.h"
 #include <algorithm>
 #include <utility>
@@ -32,7 +33,8 @@ bool TxBusContext::flush() {
             std::ranges::copy(slot.data, f.data.begin());
             slot.active = false;
         }
-    return !n || send_(std::span(batch_).first(n));
+    bool complete = !std::exchange(incomplete_, false);
+    return (!n || send_(std::span(batch_).first(n))) && complete;
 }
 void DeviceRegistry::register_family(std::shared_ptr<const IDeviceFamily> f) {
     if (!f || find(f->family_id()))
@@ -64,6 +66,7 @@ bool DeviceRegistry::decode_frame_summary(const CanFrame& frame, std::string& ou
 const DeviceRegistry& default_device_registry() {
     static const auto registry = [] {
         DeviceRegistry r;
+        r.register_family(make_dji_rm_family());
         r.register_family(make_damiao_family());
         return r;
     }();

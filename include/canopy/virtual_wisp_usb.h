@@ -1,7 +1,7 @@
 #pragma once
 #include "canopy/usb_transport.h"
 #include "canopy/test_gate.h"
-#include "canopy/virtual_bus_node.h"
+#include "canopy/devices/dji_rm.h"
 #include <optional>
 
 namespace canopy {
@@ -16,6 +16,9 @@ public:
     void add_node(std::unique_ptr<IVirtualBusNode>);
     void transmit(const CanFrame&, const IVirtualBusNode::Emit&);
     void poll_periodic(double now_s, const IVirtualBusNode::Emit&);
+    bool inject_dji_fault(uint32_t rx_id, uint8_t error_code);
+    bool set_dji_gm6020_mode(uint8_t id, DjiDriveMode mode);
+    uint64_t dji_voltage_warnings() const;
     void set_telemetry_hz(unsigned);
     void disarm();
     uint64_t transmissions() const { return transmissions_; }
@@ -37,6 +40,9 @@ public:
     bool identifying() const;
     TestGate& gate();
     uint64_t bus_tx_count() const;
+    bool inject_dji_fault(uint32_t rx_id, uint8_t error_code);
+    bool set_dji_gm6020_mode(uint8_t id, DjiDriveMode mode);
+    uint64_t dji_voltage_warnings() const;
     void set_telemetry_hz(unsigned);
     void add_node(std::unique_ptr<IVirtualBusNode>);
     void inject_bus_off(bool);

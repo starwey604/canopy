@@ -26,7 +26,19 @@ public:
     // A full immediate buffer is delivered before appending another frame.
     bool send_immediate(const CanFrame&);
     bool stage_shared_slot(uint32_t can_id, uint8_t offset, std::span<const uint8_t>);
+    // For void tick/disarm callbacks: deliver staged frames, but report a
+    // missing contribution to the owner at flush, without throwing on tick.
+    void stage_required_slot(uint32_t id, uint8_t offset, std::span<const uint8_t> bytes) {
+        if (!stage_shared_slot(id, offset, bytes))
+            incomplete_ = true;
+    }
     bool flush();
+    bool has_shared_frame(uint32_t id) const {
+        for (auto& s : shared_)
+            if (s.active && s.can_id == id)
+                return true;
+        return false;
+    }
 
 private:
     struct StagedFrame {
@@ -38,6 +50,7 @@ private:
     std::array<StagedFrame, 16> shared_{};
     std::array<CanFrame, 48> batch_{}; // 32 immediate + 16 composed
     size_t count_{};
+    bool incomplete_{};
     Sender send_;
 };
 
@@ -75,6 +88,8 @@ public:
     // Return true on a match, replacing the summary; leave it untouched otherwise.
     virtual bool on_rx_frame(const CanFrame&, std::string&) = 0;
     virtual void tick(double, TxBusContext&) {}
+    // Preserve sibling commands when a single-slot disable flushes outside a control cycle.
+    virtual void restage_shared(TxBusContext&) const {}
     virtual bool set_enabled(bool, TxBusContext&) = 0;
     // Clear armed state and stage safe outputs even if already idle when forced.
     virtual void disarm(std::string_view reason, bool force_emit_safe, TxBusContext&) = 0;

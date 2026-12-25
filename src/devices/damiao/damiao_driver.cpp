@@ -100,7 +100,8 @@ public:
                                               *std::static_pointer_cast<const DamiaoBindConfig>(c));
     }
     void probe_rx(const CanFrame& f, std::vector<DiscoveryCandidate>& out) const override {
-        if (!looks_like_damiao_feedback(f))
+        // DJI rotor bytes can accidentally satisfy MIT's weak nibble signature.
+        if ((f.id >= 0x201 && f.id <= 0x20b && f.data[0] < 32) || !looks_like_damiao_feedback(f))
             return;
         auto id = f.data[0] & 15u;
         for (auto& c : out)

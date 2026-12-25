@@ -20,6 +20,22 @@ workbench and the tests can run without a USB adapter or motor.
 4. Disconnect and choose **Virtual Generic gs_usb** to try host scheduling
    without Wisp extensions.
 
+## Try a RoboMaster control loop
+
+The same virtual bus hosts a C610/M2006 (#1), C620/M3508 (#2) and GM6020 (#1).
+Choose **速度 PID** on a motor card, enable it and set an output-shaft target in
+rad/s. **位置 PID** uses a position target in radians; **设零** makes the current
+shaft angle zero. In **直控**, commands are amperes except in GM6020 voltage
+mode, which uses signed voltage counts (25000 = 24 V).
+
+Feedback IDs 0x205–0x208 have two possible bindings. Choose the actual model;
+bulk bind leaves these for manual selection. GM6020 current control requires
+firmware 1.0.11.2 or later. The simulator defaults to current mode.
+
+Virtual telemetry defaults to 25 Hz for browsing. For fast multi-turn control
+use `VirtualWispUsbDevice::set_telemetry_hz(1000)`, as in `test_dji_rm`: unwrapping
+requires less than half a rotor turn between consecutive measurements.
+
 ## Connect a serial CAN adapter
 
 Choose the **SLCAN** entry for a Lawicel-compatible CANable, CANtact or USBtin
@@ -48,9 +64,13 @@ alias or use **闪灯寻线** to identify the adapter without transmitting a CAN
 
 ## Prerequisites
 
-Use CMake 3.24+, Ninja, C11 and C++23 compilers, libusb-1.0, nlohmann_json
+Use CMake 3.25+, Ninja, C11 and C++23 compilers, libusb-1.0, nlohmann_json
 and threads. GUI builds also need gtkmm-4.0 (4.16+), pkg-config and
 `glib-compile-resources`.
+
+CMake fetches the pinned OnePID controller. For offline builds pass
+`-DFETCHCONTENT_SOURCE_DIR_ONEPID=/path/to/OnePID` with a checkout of the
+revision in `CMakeLists.txt`.
 
 Canopy builds the WispNative v1 C++ SDK from `../wispcan-sdk` (override
 `CANOPY_WISPCAN_SDK_DIR`), or uses an installed `wispcan` CMake package.

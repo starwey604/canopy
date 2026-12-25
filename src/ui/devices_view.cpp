@@ -52,6 +52,8 @@ DevicesView::DevicesView(CanopySession& session, DeviceUiRegistry registry)
             stack_.add(*widget, id, std::string(family->display_name()));
         }
     }
+    if (auto* initial = stack_.get_child_by_name("damiao"))
+        stack_.set_visible_child(*initial);
     selector.set_visible(forms_.size() > 1);
     if (forms_.size() == 1)
         form.append(label(stack_.get_page(*forms_[0])->get_title(), "canopy-heading"));
@@ -66,9 +68,16 @@ DevicesView::DevicesView(CanopySession& session, DeviceUiRegistry registry)
     });
     binding_.signal_closed().connect([this] { add_.set_active(false); });
     all_.signal_clicked().connect([this] {
-        for (auto& c : unbound_)
-            if (!c.ambiguous)
+        // Ambiguous IDs require an explicit model choice. Re-read bound state
+        // after each binding: families may match multiple candidate keys.
+        for (auto& c : unbound_) {
+            if (c.ambiguous)
+                continue;
+            auto discoveries = session_.snapshot().discoveries;
+            auto it = std::ranges::find(discoveries, c.key, &DiscoveryCandidate::key);
+            if (it != discoveries.end() && !it->bound)
                 session_.bind_discovery(c);
+        }
     });
     empty_.set_margin(40);
     empty_.add_css_class("canopy-muted");
@@ -110,7 +119,7 @@ void DevicesView::update(const SessionSnapshot& s) {
         unbound_.assign(next.begin(), next.end());
         while (auto* w = quick_.get_first_child())
             quick_.remove(*w);
-        text(message_, std::format("被动发现 {} 台设备（未发送探测帧，绑定后默认失能）", unbound_.size()));
+        text(message_, std::format("被动发现 {} 个候选（未发送探测帧，绑定后默认失能）", unbound_.size()));
         for (auto& c : unbound_) {
             auto& b = *Gtk::make_managed<Gtk::Button>(c.label);
             b.signal_clicked().connect([this, c] { session_.bind_discovery(c); });
