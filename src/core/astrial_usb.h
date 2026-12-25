@@ -8,8 +8,8 @@ namespace canopy {
 std::optional<AdapterDescriptor> parse_astrial_adapter(const astrial::usb::DeviceInfo&);
 
 inline bool is_wisp_interface(const astrial::usb::InterfaceInfo& iface) {
-    return !iface.alternate_setting && iface.interface_class == 0xff &&
-           iface.interface_subclass == 0x57 && iface.interface_protocol == 0x43;
+    return !iface.alternate_setting && iface.interface_class == 0xff && iface.interface_subclass == 0x57 &&
+           (iface.interface_protocol == 0x43 || iface.interface_protocol == 0x58);
 }
 
 // Astrial selectors lack a bus number and treat empty serial/path as wildcards.

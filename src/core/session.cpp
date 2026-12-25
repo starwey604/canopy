@@ -3,6 +3,9 @@
 #include "canopy/wisp_ext_client.h"
 #include "canopy/ota_image.h"
 #include "slot_wire.h"
+#include "ota_reconnect.h"
+#include <wispcan/device.hpp>
+#include <bit>
 
 #include <algorithm>
 #include <atomic>
@@ -22,6 +25,25 @@ void require(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(message);
 }
+wispcan::CanFrame to_sdk(const CanFrame& f) {
+    return {.id = f.id,
+            .data = f.data,
+            .len = f.dlc,
+            .extended = f.extended,
+            .rtr = f.rtr,
+            .fd = f.fd,
+            .brs = f.brs};
+}
+CanFrame from_sdk(const wispcan::CanFrame& f) {
+    return {.id = f.id,
+            .extended = f.extended,
+            .fd = f.fd,
+            .brs = f.brs,
+            .rtr = f.rtr,
+            .dlc = f.len,
+            .data = f.data,
+            .timestamp_us = f.timestamp_us};
+}
 bool same_version(image_version_t a, image_version_t b) {
     return a.major == b.major && a.minor == b.minor && a.revision == b.revision && a.build_num == b.build_num;
 }
@@ -36,6 +58,8 @@ struct CanopySession::Impl {
     std::shared_ptr<IUsbDeviceHandle> handle;
     std::unique_ptr<GsUsbClient> gs;
     std::unique_ptr<WispExtClient> ext;
+    std::unique_ptr<wispcan::WispDevice> native;
+    bool injected_usb;
     bool socket_open{};
     std::mutex owner, publication, rx_mutex, trace_mutex, join_mutex;
     std::thread::id worker_id;
@@ -60,6 +84,7 @@ struct CanopySession::Impl {
     image_version_t expected{};
     std::array<uint8_t, 12> upgrade_uid{};
     bool permanent{};
+    uint16_t expected_pid{};
     uint32_t seq{};
     Clock::time_point retry_at{}, deadline{};
     std::jthread worker;
@@ -68,7 +93,7 @@ struct CanopySession::Impl {
          std::shared_ptr<ISocketCanBackend> sock, size_t cap)
         : usb(u ? u : std::make_shared<AstrialUsbTransport>()),
           demos(std::dynamic_pointer_cast<VirtualUsbTransport>(usb)),
-          socket(sock ? sock : std::make_shared<SocketCanBackend>()), capacity(cap) {
+          socket(sock ? sock : std::make_shared<SocketCanBackend>()), injected_usb(bool(u)), capacity(cap) {
         if (!demos)
             demos =
                 demo ? std::make_shared<VirtualUsbTransport>(demo) : std::make_shared<VirtualUsbTransport>();
@@ -82,6 +107,31 @@ struct CanopySession::Impl {
         if (usb != demos)
             append(usb->enumerate());
         append(socket->enumerate());
+        if (!injected_usb) {
+            try {
+                for (const auto& a : wispcan::WispDevice::enumerate(true)) {
+                    if (a.vid != wisp_usb_vid)
+                        continue;
+                    if (a.kind == wispcan::BackendKind::WispNative && a.pid == wisp_native_pid) {
+                        list.push_back({a.id,
+                                        a.alias.empty() ? "WispCAN FD Native " + a.serial
+                                                        : a.alias + " (" + a.serial + ")",
+                                        BackendKind::UsbWispNative, a.vid, a.pid, a.serial, true, true,
+                                        a.wisp_ext_interface, a.in_endpoint, a.out_endpoint, a.alias});
+                    } else if (a.pid == wisp_usb_pid && !a.alias.empty()) {
+                        for (auto& d : list)
+                            if ((d.kind == BackendKind::UsbGsUsb || d.kind == BackendKind::SocketCan) &&
+                                d.vid == a.vid && d.pid == a.pid &&
+                                (d.id == a.id || (!a.serial.empty() && d.serial == a.serial))) {
+                                d.alias = a.alias;
+                                d.display_name = a.alias + " (" + d.display_name + ")";
+                            }
+                    }
+                }
+            } catch (const std::exception&) {
+                // SDK discovery is optional; keep legacy and virtual adapters available.
+            }
+        }
         return list;
     }
     void release_gates() {
@@ -212,9 +262,38 @@ struct CanopySession::Impl {
         rx = tx = busy_seconds = 0;
         changed = true;
     }
+    // Caller holds rx_mutex. All transports share the same queue and overflow counter.
+    void queue_frame(const CanFrame& f) {
+        if (incoming.size() < 8192)
+            incoming.push_back(f);
+        else
+            ++drops;
+    }
     void start_reader() {
         lost = false;
         reader = std::jthread([this](std::stop_token stop) {
+            if (native) {
+                uint64_t overflows = 0;
+                try {
+                    while (!stop.stop_requested()) {
+                        auto batch = native->receive_batch(63, 20000);
+                        auto total = native->stats().rx_overflows;
+                        drops += total - overflows;
+                        overflows = total;
+                        if (batch.empty())
+                            continue;
+                        std::lock_guard lock(rx_mutex);
+                        for (const auto& f : batch) {
+                            queue_frame(from_sdk(f));
+                        }
+                        wake.notify_all();
+                    }
+                } catch (const std::exception&) {
+                    lost = true;
+                    wake.notify_all();
+                }
+                return;
+            }
             while (!stop.stop_requested()) {
                 CanFrame f;
                 int rc = gs ? gs->receive(f, 50) : socket->receive(f, 50);
@@ -234,10 +313,7 @@ struct CanopySession::Impl {
                 }
                 {
                     std::lock_guard lock(rx_mutex);
-                    if (incoming.size() < 8192)
-                        incoming.push_back(f);
-                    else
-                        ++drops;
+                    queue_frame(f);
                 }
                 wake.notify_all();
             }
@@ -274,6 +350,16 @@ struct CanopySession::Impl {
     bool transmit(const CanFrame& f) {
         if (!s.channel_started || s.config.listen_only || !valid_tx(f) || (f.fd && !s.config.fd))
             return false;
+        if (native) {
+            native->send(to_sdk(f));
+            auto echo = f;
+            echo.source = FrameSource::HostTx;
+            echo.timestamp_us = bus_stamp + (now_us() - bus_sampled_at);
+            std::lock_guard lock(rx_mutex);
+            queue_frame(echo);
+            wake.notify_all();
+            return true;
+        }
         return (gs ? gs->send(f) : socket->send(f)) > 0;
     }
     void send(const CanFrame& f) { require(!emergency && !lost && transmit(f), "CAN transmit failed"); }
@@ -281,9 +367,9 @@ struct CanopySession::Impl {
         bool ok = true;
         for (auto& slot : s.slots)
             slot.active = false;
-        if (ext && s.mcu_scheduler) {
+        if (s.mcu_scheduler) {
             try {
-                ext->sched_ctrl(WISP_SCHED_STOP, 255);
+                control_scheduler(WISP_SCHED_STOP, 255);
                 s.diag.sched_active_mask = 0;
             } catch (const std::exception&) {
                 ok = false;
@@ -325,6 +411,10 @@ struct CanopySession::Impl {
             socket->close();
             socket_open = false;
         }
+        native.reset();
+        s.is_wisp_native = s.clock_synced = false;
+        s.clock_rms_us = s.clock_slope_ppm = 0;
+        s.device_alias.clear();
         ext.reset();
         gs.reset();
         if (handle)
@@ -362,22 +452,97 @@ struct CanopySession::Impl {
         image.clear();
         teardown();
     }
+    void control_scheduler(sched_action_t action, uint8_t mask) {
+        if (native)
+            native->control_slots(wispcan::SchedAction(action), mask);
+        else
+            ext->sched_ctrl(action, mask);
+    }
+    link_diag_t link_diag() {
+        return native ? std::bit_cast<link_diag_t>(native->link_diag()) : ext->get_link_diag();
+    }
+    ota_info_response_t ota_info() {
+        return native ? std::bit_cast<ota_info_response_t>(native->ota_info()) : ext->ota_info();
+    }
+    device_info_t device_info() {
+        if (!native)
+            return ext->get_device_info();
+        auto d = native->device_info();
+        device_info_t info{};
+        require(device_info_set_uid(&info, d.uid.data(), d.uid.size()), "Invalid device UID");
+        info.img_confirmed = d.img_confirmed;
+        info.active_slot = d.active_slot;
+        info.uptime_ms = d.uptime_ms;
+        info.timestamp_us = d.timestamp_us;
+        info.reset_count = d.reset_count;
+        if (!d.alias.empty())
+            device_info_set_alias(&info, d.alias.c_str());
+        return info;
+    }
+    void sync_clock() {
+        require(bool(native), "Clock sync requires WispNative");
+        auto est = native->sync_clock(8);
+        s.clock_synced = est.has_lock();
+        s.clock_rms_us = est.rms_error_us();
+        s.clock_slope_ppm = est.slope_ppm();
+    }
+    void start_native(CanBitrateConfig cfg) {
+        wispcan::BitrateConfig config{cfg.nominal_bitrate,
+                                      cfg.data_bitrate,
+                                      cfg.fd,
+                                      cfg.listen_only,
+                                      cfg.loopback,
+                                      cfg.nominal_sample_point ? cfg.nominal_sample_point
+                                                               : (cfg.fd ? .875 : .75),
+                                      cfg.data_sample_point ? cfg.data_sample_point : .75};
+        auto hz = s.capabilities.can_core_clk_hz;
+        auto actual = [&](uint32_t& rate, double& point, double target, bool data) {
+            auto t = wispcan::compute_timing(hz, rate, target, data);
+            auto sample = 1 + t.prop_seg + t.phase_seg1;
+            auto total = sample + t.phase_seg2;
+            rate = hz / (total * t.brp);
+            point = double(sample) / total;
+        };
+        native->configure(config);
+        actual(s.config.nominal_bitrate, s.config.nominal_sample_point, config.nominal_sample_point, false);
+        if (cfg.fd)
+            actual(s.config.data_bitrate, s.config.data_sample_point, config.data_sample_point, true);
+        sync_clock();
+        using Mode = wispcan::CanMode;
+        auto mode = Mode::TxFifoOrder | Mode::ErrEvents;
+        if (cfg.fd)
+            mode = mode | Mode::Fd;
+        if (cfg.loopback)
+            mode = mode | Mode::Loopback;
+        if (cfg.listen_only)
+            mode = mode | Mode::ListenOnly;
+        native->start(mode);
+    }
+    SlotState slot_state(uint8_t i) {
+        bool active = s.diag.sched_active_mask & (1 << i);
+        if (native) {
+            auto status = native->get_slot(i);
+            auto f = from_sdk(status.cfg.frame);
+            f.source = FrameSource::McuSlot;
+            f.slot_index = i;
+            return {{f, status.cfg.period_us}, active, status.tx_ok, status.tx_err};
+        }
+        auto status = ext->sched_get(i);
+        return {{slot_frame(status.cfg), status.cfg.period_us}, active, status.tx_ok, status.tx_err};
+    }
     void read_slots() {
         if (!s.mcu_scheduler)
             return;
-        s.diag = ext->get_link_diag();
+        s.diag = link_diag();
         for (int i = 0; i < 8; ++i) {
             if (emergency || shutdown)
                 return;
-            auto status = ext->sched_get(i);
+            auto status = slot_state(i);
             auto& slot = s.slots[i];
             uint32_t delta = status.tx_ok - slot.tx_ok;
             if (status.tx_ok < slot.tx_ok && delta > 0x80000000u)
                 delta = status.tx_ok;
-            slot = {{slot_frame(status.cfg), status.cfg.period_us},
-                    bool(s.diag.sched_active_mask & (1 << i)),
-                    status.tx_ok,
-                    status.tx_err};
+            slot = status;
             // A reconnect establishes a baseline, not new transmissions.
             if (s.connected && (slot.active || delta || slot.tx_err)) {
                 auto f = slot.cfg.frame;
@@ -390,16 +555,17 @@ struct CanopySession::Impl {
         changed = true;
     }
     void diagnostics() {
-        if (ext) {
+        if (ext || native) {
             if (s.mcu_scheduler)
                 read_slots();
             else if (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG)
-                s.diag = ext->get_link_diag();
+                s.diag = link_diag();
             if (emergency || shutdown)
                 return;
-            s.device_info = ext->get_device_info();
+            s.device_info = device_info();
+            s.device_alias = s.device_info.has_alias ? s.device_info.alias.data : "";
             if (s.capabilities.caps_flags & WISP_CAP_FW_OTA)
-                s.ota_info = ext->ota_info();
+                s.ota_info = ota_info();
         } else if (gs && (gs->limits().base.feature & gs::State)) {
             auto st = gs->state();
             s.diag.can_state = st.state;
@@ -414,7 +580,11 @@ struct CanopySession::Impl {
         auto list = enumerate();
         auto it = std::ranges::find(list, id, &AdapterDescriptor::id);
         require(it != list.end(), "Adapter not present");
-        s.adapter = *it;
+        attach(*it, cfg);
+    }
+    void attach(const AdapterDescriptor& adapter, CanBitrateConfig cfg) {
+        const auto& id = adapter.id;
+        s.adapter = adapter;
         s.config = cfg;
         s.capabilities = {};
         s.device_info = {};
@@ -422,34 +592,41 @@ struct CanopySession::Impl {
         s.discovered_devices.clear();
         reset_frames();
         try {
-            if (it->kind == BackendKind::SocketCan) {
+            if (adapter.kind == BackendKind::UsbWispNative) {
+                native = wispcan::WispDevice::open(id);
+                s.is_wisp_native = true;
+            } else if (adapter.kind == BackendKind::SocketCan) {
                 socket_open = socket->open(id, cfg);
                 require(socket_open, "Cannot open SocketCAN");
-                if (it->has_wisp_ext)
-                    ext = std::make_unique<WispExtClient>(it->vid, it->pid, it->serial, it->wisp_ext_interface);
+                if (adapter.has_wisp_ext)
+                    ext = std::make_unique<WispExtClient>(adapter.vid, adapter.pid, adapter.serial,
+                                                          adapter.wisp_ext_interface);
             } else {
                 handle = (demos->device(id) ? demos : usb)->open(id);
                 require(bool(handle), "Cannot claim USB adapter; check kernel driver or permissions");
                 gs = std::make_unique<GsUsbClient>(handle);
                 s.adapter.supports_fd = gs->limits().base.feature & gs::Fd;
-                if (it->has_wisp_ext)
-                    ext = std::make_unique<WispExtClient>(handle, it->wisp_ext_interface);
+                if (adapter.has_wisp_ext)
+                    ext = std::make_unique<WispExtClient>(handle, adapter.wisp_ext_interface);
             }
             if (s.ota_phase == OtaPhase::Rebooting)
-                require(bool(ext), "Wisp Extension unavailable after reboot");
-            if (ext) {
-                s.capabilities = ext->get_capabilities();
+                require(ext || native, "Wisp Extension unavailable after reboot");
+            if (ext || native) {
+                s.capabilities =
+                    native ? std::bit_cast<capabilities_t>(native->capabilities()) : ext->get_capabilities();
                 s.has_wisp_ext = true;
                 if (s.ota_phase == OtaPhase::Rebooting) {
-                    auto info = ext->get_device_info();
+                    auto info = device_info();
                     require(info.uid.length == upgrade_uid.size() &&
                                 std::equal(upgrade_uid.begin(), upgrade_uid.end(), info.uid.data),
                             "Different device after reboot");
                 }
                 s.mcu_scheduler = s.capabilities.caps_flags & WISP_CAP_PERIODIC_TX;
                 if (s.mcu_scheduler)
-                    ext->sched_ctrl(WISP_SCHED_STOP, 255);
+                    control_scheduler(WISP_SCHED_STOP, 255);
             }
+            if (native)
+                start_native(cfg);
             if (gs) {
                 gs->start(cfg);
                 s.config.nominal_bitrate = gs->actual_nominal_bitrate();
@@ -464,10 +641,10 @@ struct CanopySession::Impl {
             s.diag.can_state = 0;
             diagnostics();
             bus_sampled_at = now_us();
-            bus_stamp = gs && (gs->limits().base.feature & gs::HwTimestamp)
+            bus_stamp = native || (gs && (gs->limits().base.feature & gs::HwTimestamp))
                             ? s.device_info.timestamp_us
                             : bus_sampled_at;
-            if (ext && (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG))
+            if ((native || ext) && (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG))
                 s.channel_started = s.diag.channel_started;
             for (auto& m : s.motors) {
                 m.enabled = false;
@@ -505,7 +682,7 @@ struct CanopySession::Impl {
             require(mask != 0, "No configured slots selected");
         }
         if (s.mcu_scheduler) {
-            ext->sched_ctrl(action, mask);
+            control_scheduler(action, mask);
             read_slots();
             return;
         }
@@ -545,7 +722,7 @@ struct CanopySession::Impl {
     void begin(std::vector<uint8_t> bytes, bool perm, bool auto_stop) {
         auto header = parse_mcuboot_image(bytes);
         require(bool(header), "Invalid MCUboot image");
-        require(ext && (s.capabilities.caps_flags & WISP_CAP_FW_OTA), "Firmware OTA unavailable");
+        require((native || ext) && (s.capabilities.caps_flags & WISP_CAP_FW_OTA), "Firmware OTA unavailable");
         diagnostics();
         require(s.ota_info.img_confirmed && !s.ota_info.reboot_pending, "Confirm the running image first");
         require(bytes.size() <= s.ota_info.max_image_bytes && s.ota_info.max_chunk_bytes >= 192,
@@ -553,19 +730,22 @@ struct CanopySession::Impl {
         if (s.channel_started || s.diag.channel_started || s.diag.sched_active_mask) {
             require(auto_stop, "WISP_CAN_ACTIVE");
             stop_all("升级已自动失能", false);
-            if (!gs)
+            if (socket_open)
                 require(socket->stop_channel(), "Cannot stop SocketCAN; bring the link down first");
             stop_reader();
+            if (native)
+                native->stop();
             if (gs)
                 gs->stop();
             s.channel_started = false;
-            s.diag = ext->get_link_diag();
+            s.diag = link_diag();
             require(!s.diag.channel_started && !s.diag.sched_active_mask, "WISP_CAN_ACTIVE");
         }
         require(!emergency && !shutdown && !cancel_upload, "OTA interrupted");
         require(s.device_info.uid.length == upgrade_uid.size(), "Missing device UID");
         std::copy_n(s.device_info.uid.data, upgrade_uid.size(), upgrade_uid.begin());
-        ext->ota_begin(bytes.size(), crc32_ieee(bytes));
+        if (!native)
+            ext->ota_begin(bytes.size(), crc32_ieee(bytes));
         image = std::move(bytes);
         expected = header->ih_ver;
         permanent = perm;
@@ -579,15 +759,33 @@ struct CanopySession::Impl {
         s.ota_info.bytes_written = 0;
     }
     void upload() {
-        if (cancel_upload || shutdown) {
-            ext->ota_abort();
+        bool finished = false;
+        if (native && !cancel_upload && !shutdown) {
+            try {
+                native->ota_flash(image, permanent, [&](wispcan::OtaProgress p) {
+                    require(!cancel_upload && !shutdown && !emergency, "OTA interrupted");
+                    s.ota_info.bytes_written = s.ota_written = p.bytes_written;
+                    if (Clock::now() >= publish_at)
+                        publish();
+                });
+                finished = true;
+            } catch (...) {
+                // The SDK aborts the device transaction when the callback throws.
+                if (!cancel_upload && !shutdown && !emergency)
+                    throw;
+                cancel_upload = true;
+            }
+        }
+        if (!finished && (cancel_upload || shutdown)) {
+            if (ext)
+                ext->ota_abort();
             image.clear();
-            s.ota_info = ext->ota_info();
+            s.ota_info = ota_info();
             s.ota_phase = OtaPhase::Aborted;
             s.banner = "升级已取消";
             return;
         }
-        if (s.ota_written < image.size()) {
+        if (ext && s.ota_written < image.size()) {
             auto chunk =
                 std::span(image).subspan(s.ota_written, std::min<size_t>(192, image.size() - s.ota_written));
             ext->ota_write(seq++, chunk);
@@ -595,34 +793,48 @@ struct CanopySession::Impl {
             s.ota_info.bytes_written = s.ota_written;
             return;
         }
-        ext->ota_finish(permanent);
-        ext->reboot();
+        if (native)
+            native->reboot();
+        else {
+            ext->ota_finish(permanent);
+            ext->reboot();
+        }
         image.clear();
         teardown();
         s.ota_phase = OtaPhase::Rebooting;
         s.banner = "等待设备重启";
         retry_at = Clock::now() + 150ms;
-        deadline = retry_at + 10s;
+        deadline = retry_at + 20s;
     }
     void reconnect() {
-        auto id = s.adapter.id;
+        auto previous = s.adapter;
         auto cfg = s.config;
-        try {
-            attach(id, cfg);
-            if (s.ota_info.reboot_pending) {
+        bool found = false;
+        for (const auto& candidate : ota_candidates(previous, enumerate())) {
+            if (expected_pid && candidate.pid != expected_pid)
+                continue;
+            try {
+                attach(candidate, cfg);
+                if (!s.ota_info.reboot_pending) {
+                    found = true;
+                    break;
+                }
                 teardown();
-                throw std::runtime_error("Still rebooting");
+            } catch (const std::exception& e) {
+                s.banner = e.what();
             }
-        } catch (...) {
-            if (Clock::now() >= deadline)
-                throw;
+        }
+        if (!found) {
+            s.adapter = previous;
+            s.config = cfg;
+            require(Clock::now() < deadline, "Firmware reconnect timed out");
             retry_at = Clock::now() + 100ms;
             return;
         }
         auto& c = s.capabilities;
         require(s.has_wisp_ext && same_version(expected, s.ota_info.slot0_ver) &&
                     c.fw_major == expected.major && c.fw_minor == expected.minor &&
-                    c.fw_patch == uint8_t(expected.revision) && (!permanent || s.ota_info.img_confirmed),
+                    c.fw_patch == uint8_t(expected.revision) && (permanent == s.ota_info.img_confirmed),
                 "Firmware version or boot state mismatch");
         s.ota_phase = OtaPhase::Verified;
         s.banner = "固件版本已验证";
@@ -653,7 +865,7 @@ struct CanopySession::Impl {
                         next = schedule(now);
                         if (now >= diag_at && !emergency) {
                             diagnostics();
-                            if (ext && (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG) &&
+                            if ((native || ext) && (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG) &&
                                 s.channel_started && !s.diag.channel_started)
                                 throw std::runtime_error("CAN channel stopped");
                         }
@@ -772,7 +984,9 @@ bool CanopySession::configure_slot(uint8_t i, SlotConfig cfg) {
         require(p.s.connected && i < 8 && valid_period(cfg.period_us) && valid_tx(cfg.frame) &&
                     (!cfg.frame.fd || p.s.config.fd),
                 "Invalid slot");
-        if (p.s.mcu_scheduler)
+        if (p.native && p.s.mcu_scheduler)
+            p.native->configure_slot({i, to_sdk(cfg.frame), cfg.period_us});
+        else if (p.s.mcu_scheduler)
             p.ext->sched_set(slot_request(i, cfg.frame, cfg.period_us));
         p.s.slots[i] = {cfg};
         if (p.s.mcu_scheduler)
@@ -858,9 +1072,50 @@ bool CanopySession::trigger_estop() {
     p.emergency = false;
     return result;
 }
-bool CanopySession::start_ota(std::vector<uint8_t> bytes, bool perm, bool auto_stop) {
+bool CanopySession::set_device_alias(const std::string& alias) {
     auto& p = *impl_;
     return p.command([&] {
+        require(p.s.has_wisp_ext && (p.s.capabilities.caps_flags & WISP_CAP_ALIAS_STORE),
+                "Alias unavailable");
+        if (p.native)
+            p.native->set_alias(alias);
+        else {
+            device_control_request_t req{};
+            require(alias.find('\0') == alias.npos &&
+                        device_control_request_set_set_alias(&req, alias.c_str()),
+                    "Alias must be at most 32 bytes");
+            p.ext->device_control(req);
+        }
+        p.s.device_info = p.device_info();
+        p.s.adapter.alias = p.s.device_alias = p.s.device_info.has_alias ? p.s.device_info.alias.data : "";
+        p.s.banner = "设备别名已保存";
+    });
+}
+bool CanopySession::identify_device(uint16_t duration_ms) {
+    auto& p = *impl_;
+    return p.command([&] {
+        require(p.s.has_wisp_ext, "Identify unavailable");
+        if (p.native)
+            p.native->identify(duration_ms);
+        else {
+            device_control_request_t req{};
+            req.has_identify_ms = true;
+            req.identify_ms = duration_ms;
+            p.ext->device_control(req);
+        }
+        p.s.banner = duration_ms ? "已启动闪灯寻线" : "已停止闪灯寻线";
+    });
+}
+bool CanopySession::sync_device_clock() {
+    return impl_->command([&] { impl_->sync_clock(); });
+}
+bool CanopySession::start_ota(std::vector<uint8_t> bytes, bool perm, bool auto_stop) {
+    return start_ota(std::move(bytes), perm, auto_stop, 0);
+}
+bool CanopySession::start_ota(std::vector<uint8_t> bytes, bool perm, bool auto_stop, uint16_t expected_pid) {
+    auto& p = *impl_;
+    return p.command([&] {
+        p.expected_pid = expected_pid;
         p.cancel_upload = false;
         p.begin(std::move(bytes), perm, auto_stop);
     });
@@ -868,8 +1123,11 @@ bool CanopySession::start_ota(std::vector<uint8_t> bytes, bool perm, bool auto_s
 bool CanopySession::confirm_ota() {
     auto& p = *impl_;
     return p.command([&] {
-        require(bool(p.ext), "No Wisp Extension");
-        p.ext->ota_confirm();
+        require(p.native || p.ext, "No Wisp Extension");
+        if (p.native)
+            p.native->ota_confirm();
+        else
+            p.ext->ota_confirm();
         p.diagnostics();
         require(p.s.ota_info.img_confirmed, "Confirmation failed");
         p.s.banner = "固件已确认";

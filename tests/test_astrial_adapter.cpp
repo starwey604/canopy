@@ -1,5 +1,6 @@
 #include "check.h"
 #include "astrial_usb.h"
+#include "ota_reconnect.h"
 #include "usb_read_queue.h"
 #include <future>
 #include <tl/expected.hpp>
@@ -24,6 +25,9 @@ void descriptors() {
     CHECK(d->in_endpoint == 0x81 && d->out_endpoint == 2);
     CHECK(d->id == "usb://12259:2/3.2.5/WISP01" && d->display_name == "WispCAN FD WISP01");
 
+    info.product_id = 3;
+    CHECK(!parse_astrial_adapter(info)); // only the SDK owns native bulk
+    info.product_id = 2;
     DeviceInfo pair[]{info, info};
     ++pair[1].bus_number;
     CHECK(!unique_usb_selector(pair, info));
@@ -54,6 +58,22 @@ void descriptors() {
     CHECK(!parse_astrial_adapter(info));
 }
 
+void reconnect_paths() {
+    AdapterDescriptor gs{"usb:2", "", BackendKind::UsbGsUsb, 0x2fe3, 2, "unit", true};
+    AdapterDescriptor native{"usb:3", "", BackendKind::UsbWispNative, 0x2fe3, 3, "unit", true};
+    auto other = native;
+    other.serial = "neighbor";
+    auto socket = gs;
+    socket.kind = BackendKind::SocketCan;
+    socket.id = "socketcan://can0";
+    auto list = ota_candidates(gs, {other, native});
+    CHECK(list.size() == 1 && list[0].id == native.id);
+    list = ota_candidates(native, {socket, gs});
+    CHECK(list.size() == 2 && list[0].id == gs.id && list[1].id == socket.id);
+    CHECK(ota_candidates(socket, {gs, socket}).front().id == socket.id);
+    native.serial.clear();
+    CHECK(ota_candidates(native, {gs, socket}).empty());
+}
 void packets() {
     UsbReadQueue queue;
     uint8_t data[]{1, 2, 3};
@@ -101,6 +121,7 @@ struct ControlProbe {
 
 int main() try {
     descriptors();
+    reconnect_paths();
     packets();
     ControlProbe probe;
     uint8_t value{};

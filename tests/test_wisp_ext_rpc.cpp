@@ -27,19 +27,49 @@ struct SilentHost : IUsbDeviceHandle {
     void cancel_io() override {}
     void close() override {}
 };
+static void test_control_io_errors() {
+    SilentHost host;
+    detail::WispControlIo<SilentHost*> io{&host};
+    for (int success : {0, 192}) {
+        for (int i = 0; i < 3; ++i)
+            CHECK(io.transfer_result(IoError) == WL_USB_CTRL_TIMEOUT);
+        CHECK(io.transfer_result(IoError) == WL_USB_CTRL_IO_ERROR);
+        CHECK(io.transfer_result(success) == success);
+    }
+    CHECK(io.transfer_result(IoError) == WL_USB_CTRL_TIMEOUT);
+    CHECK(io.transfer_result(Disconnected) == WL_USB_CTRL_DISCONNECTED);
+    CHECK(io.transfer_result(Cancelled) == WL_USB_CTRL_DISCONNECTED);
+    CHECK(io.transfer_result(Stall) == WL_USB_CTRL_STALL);
+    host.silent = true;
+    CHECK(io.transfer_result(IoError) == WL_USB_CTRL_IO_ERROR);
+}
+
 int main() try {
+    test_control_io_errors();
     VirtualWispUsbDevice device(VirtualProfile::WispCanFd, 0);
     auto h = device.open();
     GsUsbClient gs(h);
     auto bridge = std::make_shared<SilentHost>();
     bridge->h = h;
-    sched_set_request_t cfg{0, 0, WISP_SLOT_ENABLED, 1, 1000, 0x321, {1, {42}}};
+    sched_set_request_t cfg{0, 0, WISP_SLOT_ENABLED, 1, 1000, 0x321, {1, {42}}, false, 0};
     {
         WispExtClient w(bridge);
         auto c = w.get_capabilities();
-        CHECK(c.caps_flags == 575 && c.timestamp_hz == 1000000 && c.flash_slot_bytes == 90112 &&
-              c.max_sched_slots == 8 && c.max_ota_chunk_bytes == 192);
+        CHECK(c.caps_flags == (575 | WISP_CAP_ALIAS_STORE) && c.timestamp_hz == 1000000 &&
+              c.flash_slot_bytes == 90112 && c.max_sched_slots == 8 && c.max_ota_chunk_bytes == 192);
         CHECK(w.get_device_info().uid.length == 12 && !w.get_link_diag().iso_en_active);
+        device_control_request_t control{};
+        control.has_identify_ms = true;
+        control.identify_ms = 3000;
+        CHECK(device_control_request_set_set_alias(&control, "Bench A"));
+        w.device_control(control);
+        CHECK(device.identifying());
+        control.identify_ms = 0;
+        auto info = w.get_device_info();
+        CHECK(info.has_alias && std::string(info.alias.data) == "Bench A");
+        CHECK(device_control_request_set_set_alias(&control, ""));
+        w.device_control(control);
+        CHECK(!w.get_device_info().has_alias && !device.identifying());
         std::vector<uint8_t> bytes(64, 42);
         CHECK(w.echo(bytes) == bytes);
         rejects(WISP_BAD_PARAM, [&] { w.get_link_diag(1); });

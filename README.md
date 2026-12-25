@@ -20,11 +20,32 @@ workbench and the tests can run without a USB adapter or motor.
 4. Disconnect and choose **Virtual Generic gs_usb** to try host scheduling
    without Wisp extensions.
 
+## Switch a WispCAN FD between USB modes
+
+Connect the physical adapter and open **诊断与 OTA**. Click **切换至 WispNative 固件**
+or **切换至 gs_usb 固件**. Canopy stops CAN and periodic TX, uploads a test image
+and allows 20 seconds for MCUboot and USB re-enumeration. After the adapter
+returns with the expected identity and version, click **确认新固件** to keep it.
+
+By default the button uses `zephyr.signed.bin` from the sibling firmware tree
+under `build_app_native/app/zephyr` or `build_app/app/zephyr`. To use your own
+builds, set `WISPCAN_NATIVE_BIN` and `WISPCAN_GS_USB_BIN` to their file paths,
+or place `wispcan_native.signed.bin` and `wispcan_gs_usb.signed.bin` in
+`WISPCAN_FIRMWARE_DIR`. If the file is missing, select it manually, inspect
+the version and CRC-32, then click **开始一键升级**.
+
+In WispNative mode the footer reads **WispNative · 512B Bulk**. The diagnostics
+drawer shows TDCV and clock-sync RMS; use **同步时钟** to sample again. Save an
+alias or use **闪灯寻线** to identify the adapter without transmitting a CAN frame.
+
 ## Prerequisites
 
-Use CMake 3.22+, Ninja, C11 and C++23 compilers, libusb-1.0, nlohmann_json
+Use CMake 3.24+, Ninja, C11 and C++23 compilers, libusb-1.0, nlohmann_json
 and threads. GUI builds also need gtkmm-4.0 (4.16+), pkg-config and
 `glib-compile-resources`.
+
+Canopy builds the WispNative v1 C++ SDK from `../wispcan-sdk` (override
+`CANOPY_WISPCAN_SDK_DIR`), or uses an installed `wispcan` CMake package.
 
 Use **Astrial v0.2.0** with USB support. CMake looks in `../astrial`;
 set `-DCANOPY_ASTRIAL_DIR=/path/to/astrial` to use another checkout.

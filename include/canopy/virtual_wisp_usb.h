@@ -34,6 +34,7 @@ public:
     AdapterDescriptor descriptor() const;
     std::shared_ptr<IUsbDeviceHandle> open();
     bool present() const;
+    bool identifying() const;
     TestGate& gate();
     uint64_t bus_tx_count() const;
     void set_telemetry_hz(unsigned);

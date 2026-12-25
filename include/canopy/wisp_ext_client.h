@@ -1,5 +1,5 @@
 #pragma once
-#include "canopy/usb_transport.h"
+#include "canopy/detail/wisp_control_io.h"
 #include <wisp_ext.h>
 #include <wirelink/cpp/usb_ctrl.hpp>
 #include <span>
@@ -27,6 +27,7 @@ public:
     device_info_t get_device_info();
     link_diag_t get_link_diag(uint8_t channel = 0);
     std::vector<uint8_t> echo(std::span<const uint8_t>);
+    void device_control(const device_control_request_t&);
     void sched_set(const sched_set_request_t&);
     sched_slot_status_t sched_get(uint8_t slot);
     void sched_ctrl(sched_action_t action, uint8_t mask);
@@ -39,8 +40,9 @@ public:
     void reboot(uint8_t mode = 0);
 
 private:
-    std::shared_ptr<IUsbDeviceHandle> handle_;
-    std::unique_ptr<astrial::usb::ControlDevice> control_;
+    // Session callbacks borrow the active I/O state until session teardown.
+    detail::WispControlIo<std::shared_ptr<IUsbDeviceHandle>> handle_;
+    detail::WispControlIo<std::unique_ptr<astrial::usb::ControlDevice>> control_;
     wirelink::Session session_;
 };
 } // namespace canopy

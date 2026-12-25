@@ -23,6 +23,11 @@ static canopy::IWispDeviceHandler* handler(wisp_device_node_t* self) noexcept {
     return static_cast<canopy::IWispDeviceHandler*>(self->node.user);
 }
 
+extern "C" void wisp_session_open(wisp_device_node_t* self, uint32_t peer) {
+    if (auto* target = handler(self))
+        target->on_session_open(peer);
+}
+
 extern "C" void wisp_device_on_session_close(wisp_device_node_t* self, uint32_t peer,
                                              wl_session_close_reason_t reason) {
     if (auto* target = handler(self)) {
@@ -51,4 +56,12 @@ CANOPY_RPC(ota_abort, ota_abort_request_t, ota_abort_response_t)
 CANOPY_RPC(ota_confirm, ota_confirm_request_t, ota_confirm_response_t)
 CANOPY_RPC(reboot, reboot_request_t, reboot_response_t)
 
+CANOPY_RPC(can_set_timing, can_set_timing_request_t, can_set_timing_response_t)
+CANOPY_RPC(can_set_mode, can_set_mode_request_t, can_set_mode_response_t)
+CANOPY_RPC(can_control, can_control_request_t, can_control_response_t)
+CANOPY_RPC(stream_set_config, stream_set_config_request_t, stream_set_config_response_t)
+CANOPY_RPC(filter_set, filter_set_request_t, filter_set_response_t)
+CANOPY_RPC(filter_get, filter_get_request_t, filter_get_response_t)
+CANOPY_RPC(get_clock_sync, get_clock_sync_request_t, clock_sync_response_t)
+CANOPY_RPC(device_control, device_control_request_t, device_control_response_t)
 #undef CANOPY_RPC

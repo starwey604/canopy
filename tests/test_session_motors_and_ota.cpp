@@ -36,6 +36,10 @@ int main() try {
     session.set_notify_callback([&] { ++callbacks; });
     const std::string id = "virtual://wispcan-fd";
     CHECK(session.connect(id, {.fd = true}));
+    CHECK(session.identify_device(1500) && session.set_device_alias("Bench"));
+    CHECK(session.snapshot().device_alias == "Bench" && !session.snapshot().is_wisp_native);
+    CHECK(!session.set_device_alias(std::string(33, 'a')) && !session.sync_device_clock());
+    CHECK(session.set_device_alias("") && session.snapshot().device_alias.empty());
     auto snap = [&] { return session.snapshot(); };
     eventually([&] { return snap().discovered_devices.size() == 3; });
     CHECK(d->bus_tx_count() == 0 && snap().mcu_scheduler);

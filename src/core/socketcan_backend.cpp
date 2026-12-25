@@ -118,7 +118,7 @@ std::vector<AdapterDescriptor> SocketCanBackend::enumerate() {
                 std::ifstream(ctrl / "bInterfaceClass") >> std::hex >> cls;
                 std::ifstream(ctrl / "bInterfaceSubClass") >> std::hex >> sub;
                 std::ifstream(ctrl / "bInterfaceProtocol") >> std::hex >> proto;
-                d.has_wisp_ext = cls == 255 && sub == 0x57 && proto == 0x43;
+                d.has_wisp_ext = cls == 255 && sub == 0x57 && (proto == 0x43 || proto == 0x58);
             }
         }
         d.supports_fd = d.supports_fd || d.has_wisp_ext || link_supports_fd(name);

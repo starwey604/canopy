@@ -302,7 +302,7 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
     wisp_status_t get_capabilities(const get_capabilities_request_t&, capabilities_t& out) noexcept override {
         auto v = ota.slot0_ver;
         out = {WISP_CAP_CAN_FD | WISP_CAP_HW_TIMESTAMP | WISP_CAP_ISO_POWER_GATE | WISP_CAP_PERIODIC_TX |
-                   WISP_CAP_LINK_DIAG | WISP_CAP_MCUBOOT_INFO | WISP_CAP_FW_OTA,
+                   WISP_CAP_LINK_DIAG | WISP_CAP_ALIAS_STORE | WISP_CAP_MCUBOOT_INFO | WISP_CAP_FW_OTA,
                v.major,
                v.minor,
                uint8_t(v.revision),
@@ -316,7 +316,20 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
                192};
         return 0;
     }
+    std::array<char, 33> alias{};
+    uint64_t identify_until{};
+    wisp_status_t device_control(const device_control_request_t& in,
+                                 device_control_response_t&) noexcept override {
+        if (in.has_set_alias)
+            std::copy_n(in.set_alias.data, in.set_alias.length + 1, alias.begin());
+        if (in.has_identify_ms)
+            identify_until =
+                in.identify_ms == UINT16_MAX ? UINT64_MAX : uptime() + uint64_t(in.identify_ms) * 1000;
+        return 0;
+    }
     wisp_status_t get_device_info(const get_device_info_request_t&, device_info_t& out) noexcept override {
+        if (alias.front())
+            device_info_set_alias(&out, alias.data());
         device_info_set_uid(&out, "CANOPYDEMO01", 12);
         out.img_confirmed = ota.img_confirmed;
         out.active_slot = 0;
@@ -328,7 +341,15 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
     wisp_status_t get_link_diag(const link_diag_request_t& in, link_diag_t& out) noexcept override {
         if (in.channel)
             return WISP_BAD_PARAM;
-        out = {0, uint8_t(state()), tec, rec, started, started, active, total_ok, total_err, overruns};
+        out = {0,         uint8_t(state()),
+               tec,       rec,
+               started,   started,
+               active,    total_ok,
+               total_err, overruns,
+               false,     0,
+               false,     0,
+               false,     0,
+               false,     0};
         return 0;
     }
     wisp_status_t echo(const echo_request_t& in, echo_payload_t& out) noexcept override {
@@ -486,6 +507,7 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
         slots = {};
         total_ok = total_err = overruns = tec = rec = 0;
         bus_off = false;
+        identify_until = 0;
         ++resets;
         boot = Clock::now();
         available = boot + 80ms;
@@ -585,6 +607,10 @@ std::shared_ptr<IUsbDeviceHandle> VirtualWispUsbDevice::open() {
         wl_ctrl_bus(&impl_->ep.ctrl, true, false);
     impl_->cv.notify_all();
     return std::make_shared<Impl::Handle>(impl_);
+}
+bool VirtualWispUsbDevice::identifying() const {
+    std::lock_guard lock(impl_->mutex);
+    return impl_->uptime() < impl_->identify_until;
 }
 bool VirtualWispUsbDevice::present() const {
     std::lock_guard lock(impl_->mutex);

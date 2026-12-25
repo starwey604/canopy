@@ -153,6 +153,7 @@ void MainWindow::refresh() {
     text(summary_, s.connected ? std::format("{} · {:g}M{}", name, s.config.nominal_bitrate / 1e6,
                                              s.config.fd ? " / FD" : "")
                                : "未连接 · 选择适配器");
+    text(wisp_, s.is_wisp_native ? "WispNative" : "Wisp");
     wisp_.set_visible(s.has_wisp_ext);
     adapter_.set_sensitive(!upgrading(s));
     popover_.update(s);
@@ -166,6 +167,7 @@ void MainWindow::refresh() {
     pill(health_, !s.connected ? "idle" : off ? "err" : warn ? "warn" : "ok");
     text(banner_, s.banner.empty() ? "未连接" : s.banner);
     text(protocol_, !s.connected                               ? ""
+                    : s.is_wisp_native                         ? "WispNative · 512B Bulk"
                     : s.has_wisp_ext                           ? "Wirelink EP0"
                     : s.adapter.kind == BackendKind::SocketCan ? "SocketCAN"
                                                                : "gs_usb");

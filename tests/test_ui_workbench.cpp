@@ -213,6 +213,12 @@ int main() try {
     wait([&] {
         return contains(diag, "ISO_EN") && contains(diag, "已开启") && contains(diag, "GetLinkDiag");
     });
+    auto& alias = widget<Gtk::Entry>(diag);
+    alias.set_text("Bench A");
+    click(diag, "保存别名");
+    CHECK(snap().device_alias == "Bench A");
+    click(diag, "闪灯寻线");
+    CHECK(!button(diag, "切换至 WispNative 固件").get_visible());
     click(diag, "注入 RX 溢出 (+5)");
     wait([&] { return snap().diag.rx_overruns >= 5 && contains(health, "告警"); });
     click(diag, "注入 Bus-Off");

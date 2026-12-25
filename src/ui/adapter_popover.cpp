@@ -84,7 +84,8 @@ void AdapterPopover::enumerate() {
     for (auto& d : list_) {
         if (d.id == id)
             selected = names.size();
-        std::string prefix = d.kind == BackendKind::SocketCan     ? "SocketCAN · "
+        std::string prefix = d.kind == BackendKind::UsbWispNative ? "WispNative · "
+                             : d.kind == BackendKind::SocketCan   ? "SocketCAN · "
                              : d.kind == BackendKind::UsbGsUsb    ? "USB · "
                                                                   : "";
         names.emplace_back(prefix + d.display_name);

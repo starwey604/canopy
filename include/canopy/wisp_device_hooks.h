@@ -8,6 +8,7 @@ namespace canopy {
 class IWispDeviceHandler {
 public:
     virtual ~IWispDeviceHandler() = default;
+    virtual void on_session_open(uint32_t) noexcept {}
     virtual void on_session_close(uint32_t, wl_session_close_reason_t) noexcept {}
 
     virtual wisp_status_t get_capabilities(const get_capabilities_request_t&, capabilities_t&) noexcept {
@@ -47,6 +48,33 @@ public:
         return WISP_NOT_SUPPORTED;
     }
     virtual wisp_status_t ota_confirm(const ota_confirm_request_t&, ota_confirm_response_t&) noexcept {
+        return WISP_NOT_SUPPORTED;
+    }
+    virtual wisp_status_t can_set_timing(const can_set_timing_request_t&,
+                                         can_set_timing_response_t&) noexcept {
+        return WISP_NOT_SUPPORTED;
+    }
+    virtual wisp_status_t can_set_mode(const can_set_mode_request_t&, can_set_mode_response_t&) noexcept {
+        return WISP_NOT_SUPPORTED;
+    }
+    virtual wisp_status_t can_control(const can_control_request_t&, can_control_response_t&) noexcept {
+        return WISP_NOT_SUPPORTED;
+    }
+    virtual wisp_status_t stream_set_config(const stream_set_config_request_t&,
+                                            stream_set_config_response_t&) noexcept {
+        return WISP_NOT_SUPPORTED;
+    }
+    virtual wisp_status_t filter_set(const filter_set_request_t&, filter_set_response_t&) noexcept {
+        return WISP_NOT_SUPPORTED;
+    }
+    virtual wisp_status_t filter_get(const filter_get_request_t&, filter_get_response_t&) noexcept {
+        return WISP_NOT_SUPPORTED;
+    }
+    virtual wisp_status_t get_clock_sync(const get_clock_sync_request_t&, clock_sync_response_t&) noexcept {
+        return WISP_NOT_SUPPORTED;
+    }
+    virtual wisp_status_t device_control(const device_control_request_t&,
+                                         device_control_response_t&) noexcept {
         return WISP_NOT_SUPPORTED;
     }
     virtual wisp_status_t reboot(const reboot_request_t&, reboot_response_t&) noexcept {

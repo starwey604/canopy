@@ -35,27 +35,28 @@ wl_err_t create(uint32_t instance, wl_transport_t* t, wl_node_t** out) {
 void destroy(wl_node_t* node) noexcept { delete reinterpret_cast<wisp_host_node_t*>(node); }
 using astrial::usb::ControlDevice;
 
-template <class Pointer> wirelink::Session injected(Pointer& device, int iface) {
-    if (!device)
+template <class Pointer> wirelink::Session injected(detail::WispControlIo<Pointer>& state, int iface) {
+    using State = detail::WispControlIo<Pointer>;
+    if (!state.device)
         throw WispError(WL_ERR_INVALID_ARG);
-    // The smart pointer outlives the session, even if Wirelink fails before copying the I/O table.
     wl_usb_ctrl_io_t io{
-        &device,
+        &state,
         [](void* user, uint8_t type, uint8_t op, uint16_t val, uint16_t index, uint8_t* p,
            uint16_t len, uint32_t timeout) noexcept -> int {
             try {
-                auto& dev = **static_cast<Pointer*>(user);
+                auto& io_state = *static_cast<State*>(user);
+                auto& dev = *io_state.device;
                 int rc;
                 if constexpr (std::is_same_v<typename Pointer::element_type, ControlDevice>)
                     rc = astrial_control(dev, {type, op, val, index}, p, len, timeout);
                 else
                     rc = dev.control_transfer(type, op, val, index, p, len, timeout);
-                return rc == Cancelled ? int(WL_USB_CTRL_DISCONNECTED) : rc;
+                return io_state.transfer_result(rc);
             } catch (...) {
                 return WL_USB_CTRL_IO_ERROR;
             }
         },
-        [](void* user) noexcept { static_cast<Pointer*>(user)->reset(); }};
+        [](void* user) noexcept { static_cast<State*>(user)->device.reset(); }};
     auto result = wirelink::connect_usb_ctrl({.interface_number = iface, .transfer_timeout_ms = 1000,
                                              .io = &io, .connect_timeout_ms = 1500},
                                             {create, destroy});
@@ -64,8 +65,8 @@ template <class Pointer> wirelink::Session injected(Pointer& device, int iface) 
     return std::move(result).value();
 }
 
-wirelink::Session connect_usb(std::unique_ptr<ControlDevice>& control, uint16_t vid, uint16_t pid,
-                              const std::string& serial, int iface) {
+wirelink::Session connect_usb(detail::WispControlIo<std::unique_ptr<ControlDevice>>& control,
+                              uint16_t vid, uint16_t pid, const std::string& serial, int iface) {
     if (iface < -1 || iface > 255 || serial.find('\0') != std::string::npos)
         throw WispError(WL_ERR_INVALID_ARG);
     // Preserve Wirelink's interface discovery and refusal to pick the first ambiguous match.
@@ -101,7 +102,7 @@ wirelink::Session connect_usb(std::unique_ptr<ControlDevice>& control, uint16_t 
                       .open();
     if (!opened)
         throw WispError(opened.error() == astrial::usb::Error::InterfaceBusy ? WL_ERR_BUSY : WL_ERR_IO);
-    control = std::make_unique<ControlDevice>(std::move(*opened));
+    control.device = std::make_unique<ControlDevice>(std::move(*opened));
     return injected(control, number);
 }
 // The Session owns admitted work, including the response buffer through terminal completion.
@@ -147,7 +148,7 @@ Res rpc(wirelink::Session& session,
 WispError::WispError(int n)
     : std::runtime_error(std::string(describe(n)) + " (" + std::to_string(n) + ")"), status(n) {}
 WispExtClient::WispExtClient(std::shared_ptr<IUsbDeviceHandle> h, int iface)
-    : handle_(std::move(h)), session_(injected(handle_, iface)) {}
+    : handle_{std::move(h)}, session_(injected(handle_, iface)) {}
 WispExtClient::WispExtClient(uint16_t vid, uint16_t pid, const std::string& serial, int iface)
     : session_(connect_usb(control_, vid, pid, serial, iface)) {}
 WispExtClient::~WispExtClient() = default;
@@ -162,6 +163,9 @@ std::vector<uint8_t> WispExtClient::echo(std::span<const uint8_t> bytes) {
         throw WispError(WISP_BAD_PARAM);
     auto r = rpc(session_, wisp_host_call_echo_ex, req);
     return {r.data.data, r.data.data + r.data.length};
+}
+void WispExtClient::device_control(const device_control_request_t& req) {
+    rpc(session_, wisp_host_call_device_control_ex, req);
 }
 void WispExtClient::sched_set(const sched_set_request_t& req) {
     rpc(session_, wisp_host_call_sched_set_ex, req);

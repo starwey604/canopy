@@ -50,6 +50,9 @@ struct MotorInstance {
 enum class OtaPhase { Idle, Uploading, Rebooting, Verified, Aborted, Failed };
 struct SessionSnapshot {
     bool connected{}, channel_started{}, has_wisp_ext{}, mcu_scheduler{}, shutdown_complete{};
+    bool is_wisp_native{}, clock_synced{};
+    std::string device_alias;
+    double clock_rms_us{}, clock_slope_ppm{};
     AdapterDescriptor adapter;
     CanBitrateConfig config;
     capabilities_t capabilities{};
@@ -96,7 +99,12 @@ public:
     bool set_motor_zero(uint64_t);
     bool set_motor_target(uint64_t, MotorTarget);
     bool trigger_estop();
+    bool set_device_alias(const std::string& alias);
+    bool identify_device(uint16_t duration_ms = 3000);
+    bool sync_device_clock();
     bool start_ota(std::vector<uint8_t> image_bytes, bool permanent = false, bool auto_stop_can = false);
+    bool start_ota(std::vector<uint8_t> image_bytes, bool permanent, bool auto_stop_can,
+                   uint16_t expected_pid);
     bool confirm_ota();
     void abort_ota();
 
