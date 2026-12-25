@@ -1,11 +1,10 @@
 #pragma once
 #include "canopy/usb_transport.h"
+#include "bounded_queue.h"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
-#include <deque>
 #include <mutex>
-#include <new>
 #include <span>
 #include <utility>
 
@@ -13,7 +12,11 @@ namespace canopy {
 class UsbReadQueue {
     mutable std::mutex mutex_;
     std::condition_variable cv_;
-    std::deque<std::vector<uint8_t>> packets_;
+    struct Packet {
+        std::array<uint8_t, 512> bytes;
+        size_t length;
+    };
+    BoundedQueue<Packet, 4096> packets_;
     uint64_t drops_{};
     bool gone_{}, cancelled_{};
 
@@ -24,17 +27,13 @@ public:
         std::lock_guard lock(mutex_);
         if (gone_ || cancelled_)
             return;
-        if (packets_.size() == capacity) {
+        if (packets_.full()) {
             ++drops_;
             return;
         }
-        try {
-            packets_.emplace_back(bytes.begin(), bytes.end());
-        } catch (const std::bad_alloc&) {
-            // Never unwind an allocation failure through the USB event thread.
-            ++drops_;
-            return;
-        }
+        auto& packet = packets_.append();
+        packet.length = bytes.size(); // Preserve transfer length for the gs_usb validation step.
+        std::copy_n(bytes.begin(), std::min(packet.bytes.size(), bytes.size()), packet.bytes.begin());
         cv_.notify_one();
     }
     int read(uint8_t* data, int length, uint32_t timeout_ms) {
@@ -52,8 +51,8 @@ public:
             return Cancelled;
         const auto& packet = packets_.front();
         // Let GsUsbClient reject oversized transfers instead of decoding a truncated frame.
-        const auto size = packet.size();
-        std::copy_n(packet.begin(), std::min(size, size_t(length)), data);
+        const auto size = packet.length;
+        std::copy_n(packet.bytes.begin(), std::min({size, size_t(length), packet.bytes.size()}), data);
         packets_.pop_front();
         return int(size);
     }

@@ -2,7 +2,7 @@
 #include "slcan_codec.h"
 #include <astrial/serial/serial.hpp>
 #include <condition_variable>
-#include <deque>
+#include "bounded_queue.h"
 #include <thread>
 #include <utility>
 
@@ -12,11 +12,12 @@ namespace {
 struct Receiver {
     std::mutex mutex;
     std::condition_variable ready;
-    std::deque<CanFrame> frames;
+    BoundedQueue<CanFrame, 4096> frames;
     uint64_t drops{};
     bool disconnected{}, discard_line{};
     std::string line;
 
+    Receiver() { line.reserve(142); }
     void consume(std::span<const uint8_t> bytes) {
         std::lock_guard lock(mutex);
         if (disconnected)
@@ -27,8 +28,8 @@ struct Receiver {
                     if (auto f = decode_slcan_line(line)) {
                         f->timestamp_us = std::chrono::duration_cast<std::chrono::microseconds>(
                             std::chrono::steady_clock::now().time_since_epoch()).count();
-                        if (frames.size() < 4096)
-                            frames.push_back(*f);
+                        if (!frames.full())
+                            frames.append() = *f;
                         else
                             ++drops;
                     }
@@ -56,6 +57,7 @@ struct SlcanBackend::Connection {
     CanBitrateConfig cfg;
     std::shared_ptr<Receiver> rx = std::make_shared<Receiver>();
 
+    std::string tx_line{};
     auto write(std::string_view line) {
         return serial.write({reinterpret_cast<const uint8_t*>(line.data()), line.size()}, 200ms);
     }
@@ -82,6 +84,7 @@ bool SlcanBackend::open(const std::string& id, CanBitrateConfig cfg) {
     if (!serial)
         throw std::system_error(serial.error(), id);
     auto conn = std::make_shared<Connection>(std::move(*serial), cfg);
+    conn->tx_line.reserve(142);
     conn->serial.on_disconnect([rx = conn->rx](const auto&) { rx->disconnect(); });
     conn->serial.on_data([rx = conn->rx](auto bytes) { rx->consume(bytes); });
     auto command = [&](std::string_view line) {
@@ -117,10 +120,10 @@ int SlcanBackend::send(const CanFrame& f) {
     std::lock_guard lock(mutex_);
     if (!connection_ || !connection_->serial.is_open())
         return Disconnected;
-    auto line = encode_slcan_frame(f);
-    if (!line || connection_->cfg.listen_only || (f.fd && !connection_->cfg.fd))
+    auto& line = connection_->tx_line;
+    if (!encode_slcan_frame(f, line) || connection_->cfg.listen_only || (f.fd && !connection_->cfg.fd))
         return IoError;
-    if (auto result = connection_->write(*line); !result) {
+    if (auto result = connection_->write(line); !result) {
         if (result.error() == astrial::SerialError::WriteTimeout)
             return Timeout;
         return connection_->serial.is_open() ? IoError : Disconnected;

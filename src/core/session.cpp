@@ -6,6 +6,11 @@
 #include "ota_reconnect.h"
 #include <wispcan/device.hpp>
 #include <bit>
+#include <future>
+#ifdef _WIN32
+#include <windows.h>
+#include <mmsystem.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -44,6 +49,25 @@ CanFrame from_sdk(const wispcan::CanFrame& f) {
             .data = f.data,
             .timestamp_us = f.timestamp_us};
 }
+class TimerResolution {
+public:
+    void update([[maybe_unused]] bool needed) {
+#ifdef _WIN32
+        if (needed && !active_)
+            active_ = timeBeginPeriod(1) == TIMERR_NOERROR;
+        if (!needed && active_) {
+            timeEndPeriod(1);
+            active_ = false;
+        }
+#endif
+    }
+    ~TimerResolution() { update(false); }
+
+private:
+#ifdef _WIN32
+    bool active_{};
+#endif
+};
 bool same_version(image_version_t a, image_version_t b) {
     return a.major == b.major && a.minor == b.minor && a.revision == b.revision && a.build_num == b.build_num;
 }
@@ -68,15 +92,22 @@ struct CanopySession::Impl {
     std::atomic_bool shutdown{}, cancel_upload{}, emergency{}, lost{};
     std::atomic_uint64_t drops{}, safety_epoch{};
     std::jthread reader;
-    std::deque<CanFrame> incoming, history;
+    std::vector<CanFrame> incoming, batch, history;
+    std::deque<std::packaged_task<bool()>> commands;
     size_t capacity;
     SessionSnapshot s;
     std::shared_ptr<const SessionSnapshot> published;
     std::function<void()> notify;
     bool changed{}, pending_notify{};
     std::map<FrameKey, size_t> index;
-    std::map<uint64_t, DamiaoMitCodec> codecs;
-    uint64_t next_motor{1};
+    DeviceRegistry registry;
+    std::map<uint64_t, std::unique_ptr<IDeviceDriver>> drivers;
+    TxBusContext control_tx = context();
+    std::vector<DiscoveryCandidate> candidates;
+    Us interval{};
+    Clock::time_point control_next_at{}, control_last_at{};
+    TimerResolution resolution;
+    uint64_t next_instance_id{1};
     uint64_t bus_stamp{}, bus_sampled_at{};
     std::array<Clock::time_point, 8> due{};
     Clock::time_point diag_at{}, sample_start{}, publish_at{}, notify_at{};
@@ -91,12 +122,18 @@ struct CanopySession::Impl {
     std::jthread worker;
 
     Impl(std::shared_ptr<IUsbTransport> u, std::shared_ptr<VirtualWispUsbDevice> demo,
-         std::shared_ptr<ISocketCanBackend> sock, size_t cap, std::shared_ptr<ISlcanBackend> serial)
+         std::shared_ptr<ISocketCanBackend> sock, size_t cap, std::shared_ptr<ISlcanBackend> serial,
+         DeviceRegistry reg)
         : usb(u ? u : std::make_shared<AstrialUsbTransport>()),
           demos(std::dynamic_pointer_cast<VirtualUsbTransport>(usb)),
           socket(sock ? sock : std::make_shared<SocketCanBackend>()),
-          slcan(serial ? std::move(serial) : u ? nullptr : std::make_shared<SlcanBackend>()),
-          injected_usb(bool(u)), capacity(cap) {
+          slcan(serial ? std::move(serial)
+                : u    ? nullptr
+                       : std::make_shared<SlcanBackend>()),
+          injected_usb(bool(u)), capacity(cap), registry(std::move(reg)) {
+        history.resize(cap);
+        incoming.reserve(8192);
+        batch.reserve(8192);
         if (!demos)
             demos =
                 demo ? std::make_shared<VirtualUsbTransport>(demo) : std::make_shared<VirtualUsbTransport>();
@@ -145,6 +182,33 @@ struct CanopySession::Impl {
                 d->gate().release_all();
     }
     void publish() {
+        s.devices.clear();
+        s.motors.clear();
+        for (auto& [id, d] : drivers) {
+            auto state = d->snapshot();
+            s.devices.push_back({id, std::string(d->family_id()), std::string(d->model()),
+                                 std::string(d->name()), d->binding_summary(), d->enabled(), d->faulted(),
+                                 std::string(d->disarmed_reason()), std::string(d->fault_text()), state});
+            if (d->family_id() == "damiao") {
+                auto& m = *std::static_pointer_cast<const DamiaoState>(state);
+                s.motors.push_back({id, m.name, m.profile, m.tx_id, m.rx_id, m.enabled, m.disarmed_reason,
+                                    m.target, m.telemetry});
+            }
+        }
+        s.discoveries.clear();
+        s.discovered_devices.clear();
+        for (auto& c : candidates) {
+            if (c.family_id == "damiao") {
+                auto cfg = std::static_pointer_cast<const DamiaoBindConfig>(c.bind_config);
+                s.discovered_devices.push_back({cfg->rx_id, uint8_t(cfg->tx_id)});
+            }
+            auto family = registry.find(c.family_id);
+            c.bound = family && std::ranges::any_of(drivers, [&](auto& pair) {
+                          return pair.second->family_id() == c.family_id &&
+                                 family->matches_candidate(*pair.second, c);
+                      });
+            s.discoveries.push_back(c);
+        }
         auto copy = std::make_shared<const SessionSnapshot>(s);
         {
             std::lock_guard lock(publication);
@@ -152,7 +216,8 @@ struct CanopySession::Impl {
         }
         changed = false;
         pending_notify = true;
-        publish_at = Clock::now() + 16ms;
+        if (Clock::now() >= publish_at)
+            publish_at = Clock::now() + 25ms;
     }
     bool upgrading() const {
         return s.ota_phase == OtaPhase::Uploading || s.ota_phase == OtaPhase::Rebooting;
@@ -162,19 +227,30 @@ struct CanopySession::Impl {
         auto epoch = safety_epoch.load();
         if (!maintenance && emergency)
             return false;
-        std::lock_guard lock(owner);
-        if (shutdown || (!maintenance && (upgrading() || emergency || epoch != safety_epoch)))
+        auto execute = [&] {
+            if (shutdown || (!maintenance && (upgrading() || emergency || epoch != safety_epoch)))
+                return false;
+            bool ok = true;
+            try {
+                fn();
+            } catch (const std::exception& e) {
+                s.banner = e.what();
+                ok = false;
+            }
+            publish();
+            return ok;
+        };
+        std::unique_lock lock(owner);
+        if (shutdown)
             return false;
-        bool ok = true;
-        try {
-            fn();
-        } catch (const std::exception& e) {
-            s.banner = e.what();
-            ok = false;
-        }
-        publish();
+        if (std::this_thread::get_id() == worker_id)
+            return execute(); // reentrant notify callback
+        std::packaged_task<bool()> task(execute);
+        auto result = task.get_future();
+        commands.push_back(std::move(task));
         wake.notify_all();
-        return ok;
+        lock.unlock();
+        return result.get();
     }
     void reset_frames() {
         {
@@ -183,7 +259,7 @@ struct CanopySession::Impl {
         }
         {
             std::lock_guard lock(trace_mutex);
-            history.clear();
+
             s.trace_size = s.trace_sequence = 0;
             ++s.capture_epoch;
         }
@@ -217,21 +293,13 @@ struct CanopySession::Impl {
         row.latest = f;
         row.count += count;
         if (f.source == FrameSource::Rx) {
-            if (looks_like_damiao_feedback(f)) {
-                uint8_t id = f.data[0] & 15;
-                if (std::ranges::none_of(s.discovered_devices,
-                                         [&](auto& d) { return d.master_id == f.id && d.motor_id == id; }))
-                    s.discovered_devices.push_back({f.id, id});
-                row.decoded_summary = "Damiao #" + std::to_string(id);
-            } else
-                row.decoded_summary.clear();
-            for (auto& m : s.motors)
-                if (m.rx_id == f.id) {
-                    if (auto t = codecs.at(m.instance_id).decode_feedback(f)) {
-                        m.telemetry = t;
-                        row.decoded_summary = m.name + " " + std::to_string(t->pos) + " rad";
-                    }
-                }
+            registry.probe_rx(f, candidates);
+            row.decoded_summary.clear();
+            bool decoded = false;
+            for (auto& [id, d] : drivers)
+                decoded |= d->on_rx_frame(f, row.decoded_summary);
+            if (!decoded)
+                registry.decode_frame_summary(f, row.decoded_summary);
         }
         if (f.source == FrameSource::McuSlot) {
             auto& slot = s.slots.at(f.slot_index);
@@ -244,11 +312,9 @@ struct CanopySession::Impl {
         // MCU completions are sampled, not individual USB frames. Never fabricate trace echoes.
         if (f.source != FrameSource::McuSlot && capacity) {
             std::lock_guard lock(trace_mutex);
-            if (history.size() == capacity)
-                history.pop_front();
-            history.push_back(f);
+            history[s.trace_sequence % capacity] = f;
             ++s.trace_sequence;
-            s.trace_size = history.size();
+            s.trace_size = std::min<uint64_t>(s.trace_sequence, capacity);
         }
         (f.source == FrameSource::HostTx || f.source == FrameSource::McuSlot ? tx : rx) += count;
         auto nominal = s.config.nominal_bitrate;
@@ -346,7 +412,7 @@ struct CanopySession::Impl {
         lost = false;
     }
     void receive() {
-        std::deque<CanFrame> batch;
+        batch.clear();
         {
             std::lock_guard lock(rx_mutex);
             batch.swap(incoming);
@@ -378,6 +444,57 @@ struct CanopySession::Impl {
         return (gs ? gs->send(f) : socket->send(f)) > 0;
     }
     void send(const CanFrame& f) { require(!emergency && !lost && transmit(f), "CAN transmit failed"); }
+    TxBusContext context(bool safety = false) {
+        return TxBusContext([this, safety](std::span<const CanFrame> frames) {
+            if (!safety && (lost || emergency || shutdown))
+                return false;
+            if (native && frames.size() > 1) {
+                std::array<wispcan::CanFrame, 48> wire;
+                for (size_t i = 0; i < frames.size(); ++i) {
+                    auto& f = frames[i];
+                    if (!s.channel_started || s.config.listen_only || !valid_tx(f) || (f.fd && !s.config.fd))
+                        return false;
+                    wire[i] = to_sdk(f);
+                }
+                native->send_batch(std::span(wire).first(frames.size()));
+                auto stamp = bus_stamp + (now_us() - bus_sampled_at);
+                for (auto f : frames) {
+                    f.source = FrameSource::HostTx;
+                    f.timestamp_us = stamp;
+                    observe(f);
+                }
+                return true;
+            }
+            bool ok = true;
+            for (auto& f : frames) {
+                if (!safety && (emergency || shutdown || lost))
+                    return false;
+                try {
+                    ok &= transmit(f);
+                } catch (const std::exception&) {
+                    if (!safety)
+                        throw;
+                    ok = false; // Keep attempting safe outputs to the other devices.
+                }
+            }
+            return ok;
+        });
+    }
+    template <class Operation> void device_command(uint64_t id, Operation op) {
+        auto& driver = *drivers.at(id);
+        require(s.channel_started && !s.config.listen_only && !lost, "CAN unavailable");
+        auto bus = context();
+        require(op(driver, bus), "Device rejected command");
+        try {
+            require(bus.flush(), "Device transmit failed");
+        } catch (...) {
+            // A rejected disable may already have cleared the driver's local
+            // enable flag. Force safe outputs before releasing the transport.
+            stop_all("发送失败已失能", true);
+            teardown();
+            throw;
+        }
+    }
     void stop_all(const char* reason, bool all) {
         bool ok = true;
         for (auto& slot : s.slots)
@@ -390,20 +507,19 @@ struct CanopySession::Impl {
                 ok = false;
             }
         }
-        for (auto& m : s.motors) {
-            bool disable = all || m.enabled;
-            if (m.enabled)
-                m.disarmed_reason = reason;
-            m.enabled = false;
-            m.target = {};
-            if (disable && s.channel_started) {
-                try {
-                    if (!transmit(codecs.at(m.instance_id).special(m.tx_id, MotorAction::Disable)))
-                        ok = false;
-                } catch (const std::exception&) {
-                    ok = false;
-                }
+        auto bus = context(true);
+        for (auto& [id, d] : drivers) {
+            try {
+                d->disarm(reason, all, bus);
+            } catch (const std::exception&) {
+                ok = false;
             }
+        }
+        try {
+            if (s.channel_started)
+                ok &= bus.flush();
+        } catch (const std::exception&) {
+            ok = false;
         }
         if (!ok) {
             // Do not leave a failed stop on a live channel with an active lease.
@@ -439,13 +555,11 @@ struct CanopySession::Impl {
         s.diag = {};
         s.diag.can_state = uint8_t(CanBusState::Stopped);
         s.slots = {};
-        for (auto& m : s.motors) {
-            if (m.enabled)
-                m.disarmed_reason = "断连已自动失能";
-            m.enabled = false;
-            m.target = {};
-            m.telemetry.reset();
-        }
+        for (auto& [id, d] : drivers)
+            d->on_disconnect();
+        interval = Us::zero();
+        resolution.update(false);
+        control_tx = context();
         changed = true;
     }
     void disconnect() {
@@ -604,7 +718,7 @@ struct CanopySession::Impl {
         s.capabilities = {};
         s.device_info = {};
         s.ota_info = {};
-        s.discovered_devices.clear();
+        candidates.clear();
         reset_frames();
         try {
             if (adapter.kind == BackendKind::UsbWispNative) {
@@ -665,12 +779,8 @@ struct CanopySession::Impl {
                             : bus_sampled_at;
             if ((native || ext) && (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG))
                 s.channel_started = s.diag.channel_started;
-            for (auto& m : s.motors) {
-                m.enabled = false;
-                if (!m.disarmed_reason.empty())
-                    m.disarmed_reason = "重连已自动失能，需手动重新使能";
-                m.target = {};
-            }
+            for (auto& [id, d] : drivers)
+                d->on_reconnect();
             ++safety_epoch;
             s.connected = true;
             s.banner = "已连接";
@@ -680,11 +790,6 @@ struct CanopySession::Impl {
             teardown();
             throw;
         }
-    }
-    MotorInstance& motor(uint64_t id) {
-        auto it = std::ranges::find(s.motors, id, &MotorInstance::instance_id);
-        require(it != s.motors.end(), "Unknown motor");
-        return *it;
     }
     void slots(sched_action_t action, uint8_t mask) {
         require(s.connected && action >= 0 && action <= 2, "Invalid scheduler action");
@@ -749,6 +854,8 @@ struct CanopySession::Impl {
         if (s.channel_started || s.diag.channel_started || s.diag.sched_active_mask) {
             require(auto_stop, "WISP_CAN_ACTIVE");
             stop_all("升级已自动失能", false);
+            interval = Us::zero();
+            resolution.update(false);
             if (socket_open)
                 require(socket->stop_channel(), "Cannot stop SocketCAN; bring the link down first");
             stop_reader();
@@ -858,11 +965,50 @@ struct CanopySession::Impl {
         s.ota_phase = OtaPhase::Verified;
         s.banner = "固件版本已验证";
     }
+    // RX is drained even between deadlines. A slower controller can accumulate
+    // dt locally; all contributions to one bus cycle share a compositor.
+    Clock::time_point control_cycle(Clock::time_point now) {
+        uint32_t period = 0;
+        if (s.channel_started && !emergency && !shutdown && !s.config.listen_only)
+            for (auto& [id, d] : drivers)
+                if (auto us = d->desired_tick_us(); us && (!period || us < period))
+                    period = us;
+        if (interval != Us(period)) {
+            interval = Us(period);
+            control_last_at = now;
+            control_next_at = now + interval;
+        }
+        resolution.update((period && period <= 5000) ||
+                          (!s.mcu_scheduler && std::ranges::any_of(s.slots, [](auto& slot) {
+                              return slot.active && slot.cfg.period_us <= 5000;
+                          })));
+        receive();
+        now = Clock::now();
+        if (period && now >= control_next_at && !emergency && !lost) {
+            double dt = std::clamp(std::chrono::duration<double>(now - control_last_at).count(), 1e-5, 0.05);
+            for (auto& [id, d] : drivers)
+                d->tick(dt, control_tx);
+            if (!control_tx.flush() && !emergency && !shutdown)
+                throw std::runtime_error("Control tick delivery failed");
+            control_last_at = now;
+            control_next_at += interval;
+            auto finished = Clock::now();
+            if (finished - control_next_at > 5 * interval)
+                control_next_at = finished + interval;
+            changed = true;
+        }
+        return period ? control_next_at : Clock::time_point::max();
+    }
     void run() {
         std::unique_lock lock(owner);
         while (!shutdown) {
+            if (!commands.empty()) {
+                auto task = std::move(commands.front());
+                commands.pop_front();
+                task();
+            }
             auto now = Clock::now();
-            auto next = now + 10ms;
+            auto next = commands.empty() ? now + 10ms : now;
             try {
                 if (s.ota_phase == OtaPhase::Uploading) {
                     upload();
@@ -879,9 +1025,10 @@ struct CanopySession::Impl {
                         disconnect();
                         s.banner = "连接已断开";
                     } else {
-                        receive();
+                        auto control_due = control_cycle(now);
                         sample(now);
                         next = schedule(now);
+                        next = std::min(next, control_due);
                         if (now >= diag_at && !emergency) {
                             diagnostics();
                             if ((native || ext) && (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG) &&
@@ -918,18 +1065,25 @@ struct CanopySession::Impl {
                     lock.lock();
                 }
             }
-            if (!shutdown)
+            if (changed)
+                next = std::min(next, publish_at);
+            if (!shutdown && commands.empty())
                 wake.wait_until(lock, next);
         }
         disconnect();
+        for (auto& task : commands)
+            task(); // release pending synchronous callers
+        commands.clear();
         s.shutdown_complete = true;
         publish();
+        drivers.clear();
     }
 };
 CanopySession::CanopySession(std::shared_ptr<IUsbTransport> u, std::shared_ptr<VirtualWispUsbDevice> d,
                              std::shared_ptr<ISocketCanBackend> sc, size_t cap,
-                             std::shared_ptr<ISlcanBackend> slcan)
-    : impl_(std::make_unique<Impl>(std::move(u), std::move(d), std::move(sc), cap, std::move(slcan))) {}
+                             std::shared_ptr<ISlcanBackend> slcan, DeviceRegistry reg)
+    : impl_(std::make_unique<Impl>(std::move(u), std::move(d), std::move(sc), cap, std::move(slcan),
+                                   std::move(reg))) {}
 CanopySession::~CanopySession() { request_shutdown(); }
 std::vector<AdapterDescriptor> CanopySession::enumerate_adapters() const { return impl_->enumerate(); }
 std::shared_ptr<VirtualWispUsbDevice> CanopySession::virtual_device(const std::string& id) const {
@@ -961,6 +1115,7 @@ void CanopySession::request_shutdown() {
     if (p.worker.joinable())
         p.worker.join();
 }
+const DeviceRegistry& CanopySession::device_registry() const noexcept { return impl_->registry; }
 SessionSnapshot CanopySession::snapshot() const {
     auto& p = *impl_;
     std::unique_lock lock(p.publication);
@@ -978,19 +1133,27 @@ void CanopySession::set_notify_callback(std::function<void()> cb) {
 std::vector<CanFrame> CanopySession::trace(size_t n) const {
     auto& p = *impl_;
     std::lock_guard lock(p.trace_mutex);
-    return {p.history.end() - std::min(n, p.history.size()), p.history.end()};
+    auto count = std::min<uint64_t>(n, p.s.trace_size);
+    std::vector<CanFrame> result;
+    result.reserve(count);
+    for (auto i = p.s.trace_sequence - count; i < p.s.trace_sequence; ++i)
+        result.push_back(p.history[i % p.capacity]);
+    return result;
 }
 std::vector<CanFrame> CanopySession::trace_since(uint64_t after, const SessionSnapshot& through) const {
     auto& p = *impl_;
     std::lock_guard lock(p.trace_mutex);
     if (through.capture_epoch != p.s.capture_epoch || through.trace_sequence > p.s.trace_sequence)
         return {};
-    const auto before_ring = p.s.trace_sequence - p.history.size();
+    const auto before_ring = p.s.trace_sequence - p.s.trace_size;
     after = std::max(after, before_ring);
     if (after >= through.trace_sequence)
         return {};
-    return {p.history.begin() + (after - before_ring),
-            p.history.begin() + (through.trace_sequence - before_ring)};
+    std::vector<CanFrame> result;
+    result.reserve(through.trace_sequence - after);
+    for (auto i = after; i < through.trace_sequence; ++i)
+        result.push_back(p.history[i % p.capacity]);
+    return result;
 }
 void CanopySession::clear_frames() {
     impl_->command([&] { impl_->reset_frames(); });
@@ -1022,58 +1185,62 @@ bool CanopySession::refresh_scheduler() {
         impl_->read_slots();
     });
 }
-uint64_t CanopySession::bind_motor(std::string name, DeviceProfile profile, uint32_t tx, uint32_t rx) {
+uint64_t CanopySession::bind_device(std::string_view family_id, std::string name, std::any config) {
     auto& p = *impl_;
-    uint64_t id = 0;
+    uint64_t id{};
     p.command([&] {
-        require(!name.empty() && tx <= 0x7ff && rx <= 0x7ff && tx != rx, "Invalid motor binding");
-        for (auto& m : p.s.motors)
-            require(m.tx_id != tx, "Motor already bound");
-        auto key = p.next_motor++;
-        p.codecs.try_emplace(key, profile);
-        p.s.motors.push_back({key, std::move(name), std::move(profile), tx, rx, false, {}, {}, {}});
-        id = key;
+        auto family = p.registry.find(family_id);
+        require(family, "Unknown family");
+        auto driver = family->create(std::move(name), config);
+        require(driver && driver->family_id() == family_id, "Invalid device driver");
+        for (auto claim : driver->claimed_tx_slots()) {
+            require(claim.length && claim.offset + claim.length <= 8, "Invalid TX slot");
+            for (auto& [key, d] : p.drivers)
+                for (auto other : d->claimed_tx_slots())
+                    require(!slots_overlap(claim, other), "TX slot already bound");
+        }
+        p.drivers.emplace(p.next_instance_id, std::move(driver));
+        id = p.next_instance_id++;
     });
     return id;
 }
-bool CanopySession::unbind_motor(uint64_t id) {
+uint64_t CanopySession::bind_discovery(const DiscoveryCandidate& c) {
+    return bind_device(c.family_id, c.default_name, c.bind_config);
+}
+bool CanopySession::unbind_device(uint64_t id) {
     auto& p = *impl_;
     return p.command([&] {
-        auto& m = p.motor(id);
-        if (m.enabled)
-            p.send(p.codecs.at(id).special(m.tx_id, MotorAction::Disable));
-        std::erase_if(p.s.motors, [&](auto& motor) { return motor.instance_id == id; });
-        p.codecs.erase(id);
+        auto& driver = *p.drivers.at(id);
+        if (driver.enabled())
+            p.device_command(id, [](auto& d, auto& bus) {
+                d.disarm("", true, bus);
+                return true;
+            });
+        p.drivers.erase(id);
     });
+}
+bool CanopySession::set_device_enabled(uint64_t id, bool enabled) {
+    return impl_->command(
+        [&] { impl_->device_command(id, [&](auto& d, auto& bus) { return d.set_enabled(enabled, bus); }); });
+}
+bool CanopySession::send_device_command(uint64_t id, std::any cmd) {
+    return impl_->command(
+        [&] { impl_->device_command(id, [&](auto& d, auto& bus) { return d.apply_command(cmd, bus); }); });
+}
+uint64_t CanopySession::bind_motor(std::string name, DeviceProfile profile, uint32_t tx, uint32_t rx) {
+    return bind_device("damiao", std::move(name), DamiaoBindConfig{std::move(profile), tx, rx});
+}
+bool CanopySession::unbind_motor(uint64_t id) {
+    return unbind_device(id);
 }
 bool CanopySession::set_motor_enabled(uint64_t id, bool enabled) {
-    auto& p = *impl_;
-    return p.command([&] {
-        auto& m = p.motor(id);
-        p.send(p.codecs.at(id).special(m.tx_id, enabled ? MotorAction::Enable : MotorAction::Disable));
-        m.enabled = enabled;
-        m.disarmed_reason.clear();
-        m.target = {};
-    });
+    return set_device_enabled(id, enabled);
 }
 bool CanopySession::set_motor_zero(uint64_t id) {
-    auto& p = *impl_;
-    return p.command([&] {
-        auto& m = p.motor(id);
-        p.send(p.codecs.at(id).special(m.tx_id, MotorAction::SetZero));
-        m.target = {};
-    });
+    return send_device_command(id, DamiaoCommand{DamiaoSetZero{}});
 }
 bool CanopySession::set_motor_target(uint64_t id, MotorTarget target) {
-    auto& p = *impl_;
-    return p.command([&] {
-        auto& m = p.motor(id);
-        require(m.enabled, "Motor disarmed");
-        auto& codec = p.codecs.at(id);
-        auto clamped = codec.clamp(target);
-        p.send(codec.encode_command(m.tx_id, clamped));
-        m.target = clamped;
-    });
+    return send_device_command(id, DamiaoCommand{target});
 }
 bool CanopySession::trigger_estop() {
     auto& p = *impl_;
@@ -1087,6 +1254,7 @@ bool CanopySession::trigger_estop() {
             ++p.s.estop_count;
             p.s.banner = "急停：电机已失能，周期发送已停止";
             p.stop_all("急停已失能", true);
+            p.receive(); // Publish queued completions with the stop transition.
         },
         true);
     p.emergency = false;

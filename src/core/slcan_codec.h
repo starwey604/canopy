@@ -23,13 +23,14 @@ inline std::string slcan_data_cmd(uint32_t rate) {
             return std::format("Y{}\r", n);
     throw std::invalid_argument(std::format("Unsupported SLCAN data bitrate: {} bit/s", rate));
 }
-inline std::optional<std::string> encode_slcan_frame(const CanFrame& f) {
+inline bool encode_slcan_frame(const CanFrame& f, std::string& line) {
     if (!valid_tx(f))
         return {};
     const char type = f.rtr ? 'r' : !f.fd ? 't' : f.brs ? 'b' : 'd';
     auto dlc = can_len_to_dlc(f.dlc);
-    auto line = std::format("{}{:0{}X}{:X}", f.extended ? char(std::toupper(type)) : type, f.id,
-                            f.extended ? 8 : 3, dlc);
+    line.clear();
+    std::format_to(std::back_inserter(line), "{}{:0{}X}{:X}", f.extended ? char(std::toupper(type)) : type,
+                   f.id, f.extended ? 8 : 3, dlc);
     if (!f.rtr) {
         constexpr char hex[] = "0123456789ABCDEF";
         for (unsigned i = 0; i < can_dlc_to_len(dlc); ++i) {
@@ -39,6 +40,12 @@ inline std::optional<std::string> encode_slcan_frame(const CanFrame& f) {
         }
     }
     line += '\r';
+    return true;
+}
+inline std::optional<std::string> encode_slcan_frame(const CanFrame& f) {
+    std::string line;
+    if (!encode_slcan_frame(f, line))
+        return {};
     return line;
 }
 inline std::optional<CanFrame> decode_slcan_line(std::string_view line) {

@@ -1,3 +1,4 @@
+#include "bounded_queue.h"
 #include "canopy/virtual_wisp_usb.h"
 #include "canopy/ota_image.h"
 #include "canopy/version.h"
@@ -69,8 +70,12 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
     uint8_t tec{}, rec{};
     uint32_t flags{}, overruns{}, drop_every{}, rx_idx{}, hz{};
     VirtualCanBus bus;
-    std::deque<std::vector<uint8_t>> incoming;
-    Clock::time_point boot = Clock::now(), next_feedback{}, reboot_at{}, available{};
+    struct Packet {
+        std::array<uint8_t, 80> bytes;
+        size_t size;
+    };
+    BoundedQueue<Packet, 4096> incoming;
+    Clock::time_point boot = Clock::now(), reboot_at{}, available{};
     Ep0 ep;
     wisp_device_node_t device{};
     std::optional<WispDeviceHooks> hooks;
@@ -84,7 +89,7 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
     bool permanent{}, upgrade{};
     std::thread timer;
 
-    Impl(VirtualProfile p, unsigned rate) : profile(p), hz(rate) {
+    Impl(VirtualProfile p, unsigned rate) : profile(p), hz(rate), bus(rate) {
         ota.img_confirmed = true;
         ota.slot0_ver = {0, 1, 0, 0};
         ota.max_image_bytes = max_image_size;
@@ -152,13 +157,14 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
     void enqueue(CanFrame f, uint32_t echo = gs::rx_echo) {
         if (!started)
             return;
-        if (incoming.size() >= 4096 ||
+        if (incoming.full() ||
             (echo == gs::rx_echo && !f.error && drop_every && ++rx_idx % drop_every == 0)) {
             ++overruns;
             return;
         }
         f.timestamp_us = uptime();
-        incoming.push_back(gs::serialize({f, echo, bool(flags & gs::HwTimestamp)}));
+        auto& packet = incoming.append();
+        packet.size = gs::serialize_into({f, echo, bool(flags & gs::HwTimestamp)}, packet.bytes);
         cv.notify_all();
     }
     void emit_error() {
@@ -175,8 +181,8 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
             enqueue(CanFrame{.fd = f.fd, .brs = f.brs}, echo);
         if (flags & gs::Loopback)
             enqueue(f);
-        else if (auto response = bus.transmit(f))
-            enqueue(*response);
+        else
+            bus.transmit(f, [this](const CanFrame& response) { enqueue(response); });
         return true;
     }
     void run() {
@@ -190,11 +196,9 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
                 step(); // also enforces the 2 s lease with a silent host
             if (started) {
                 bus.advance(std::chrono::duration<double>(now - last).count());
-                if (!bus_off && hz && now >= next_feedback) {
-                    for (int i = 1; i <= 3; ++i)
-                        enqueue(bus.feedback(i));
-                    next_feedback = now + Us(std::max(1u, 1000000 / hz));
-                }
+                if (!bus_off)
+                    bus.poll_periodic(std::chrono::duration<double>(now.time_since_epoch()).count(),
+                                      [this](const CanFrame& response) { enqueue(response); });
                 for (int i = 0; i < 8; ++i)
                     if ((active & (1 << i)) && now >= due[i]) {
                         auto& s = slots[i];
@@ -283,7 +287,7 @@ struct VirtualWispUsbDevice::Impl : IWispDeviceHandler {
                      !(m.flags & ~(gs::Fd | gs::ListenOnly | gs::Loopback | gs::HwTimestamp))) {
                 flags = m.flags;
                 started = true;
-                next_feedback = Clock::now();
+                bus.set_telemetry_hz(hz);
                 cv.notify_all();
             } else
                 return Stall;
@@ -544,12 +548,12 @@ struct VirtualWispUsbDevice::Impl::Handle final : IUsbDeviceHandle {
             return Disconnected;
         if (token != d->cancelled)
             return Cancelled;
-        auto bytes = std::move(d->incoming.front());
+        const auto& packet = d->incoming.front();
+        auto n = packet.size;
+        if (len >= int(n))
+            std::copy_n(packet.bytes.begin(), n, p);
         d->incoming.pop_front();
-        if (len < int(bytes.size()))
-            return IoError;
-        std::copy(bytes.begin(), bytes.end(), p);
-        return int(bytes.size());
+        return len < int(n) ? int(IoError) : int(n);
     }
     int bulk_out(uint8_t ep, const uint8_t* p, int len, uint32_t) override {
         std::lock_guard lock(d->mutex);
@@ -624,7 +628,11 @@ uint64_t VirtualWispUsbDevice::bus_tx_count() const {
 void VirtualWispUsbDevice::set_telemetry_hz(unsigned hz) {
     std::lock_guard lock(impl_->mutex);
     impl_->hz = hz;
-    impl_->next_feedback = {};
+    impl_->bus.set_telemetry_hz(hz);
+}
+void VirtualWispUsbDevice::add_node(std::unique_ptr<IVirtualBusNode> node) {
+    std::lock_guard lock(impl_->mutex);
+    impl_->bus.add_node(std::move(node));
 }
 void VirtualWispUsbDevice::inject_bus_off(bool b) {
     std::lock_guard lock(impl_->mutex);

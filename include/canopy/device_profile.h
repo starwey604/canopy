@@ -17,6 +17,8 @@ struct DeviceProfile {
     void validate() const;
     static DeviceProfile from_json(std::string_view);
     static DeviceProfile from_file(const std::filesystem::path&);
+    static const DeviceProfile& dm4340();
+    static const DeviceProfile& dm4340p();
     static const DeviceProfile& dm4310();
 };
 } // namespace canopy

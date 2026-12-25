@@ -1,0 +1,23 @@
+#include "canopy/ui/device_ui.h"
+namespace canopy::ui {
+std::shared_ptr<const IDeviceUiPlugin> make_damiao_ui();
+void DeviceUiRegistry::register_plugin(std::shared_ptr<const IDeviceUiPlugin> p) {
+    if (!p || find(p->family_id()))
+        throw std::invalid_argument("Invalid or duplicate UI plugin");
+    plugins_.push_back(std::move(p));
+}
+const IDeviceUiPlugin* DeviceUiRegistry::find(std::string_view id) const {
+    for (auto& p : plugins_)
+        if (p->family_id() == id)
+            return p.get();
+    return nullptr;
+}
+const DeviceUiRegistry& default_device_ui_registry() {
+    static const auto r = [] {
+        DeviceUiRegistry reg;
+        reg.register_plugin(make_damiao_ui());
+        return reg;
+    }();
+    return r;
+}
+} // namespace canopy::ui

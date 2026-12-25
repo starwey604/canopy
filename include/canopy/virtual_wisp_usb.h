@@ -1,7 +1,8 @@
 #pragma once
 #include "canopy/usb_transport.h"
 #include "canopy/test_gate.h"
-#include "canopy/damiao_codec.h"
+#include "canopy/virtual_bus_node.h"
+#include <optional>
 
 namespace canopy {
 enum class VirtualProfile { WispCanFd, GenericGsUsb };
@@ -11,17 +12,16 @@ public:
     void advance(double seconds);
     std::optional<CanFrame> transmit(const CanFrame&);
     CanFrame feedback(uint8_t motor_id) const;
+    explicit VirtualCanBus(unsigned telemetry_hz = 25);
+    void add_node(std::unique_ptr<IVirtualBusNode>);
+    void transmit(const CanFrame&, const IVirtualBusNode::Emit&);
+    void poll_periodic(double now_s, const IVirtualBusNode::Emit&);
+    void set_telemetry_hz(unsigned);
     void disarm();
     uint64_t transmissions() const { return transmissions_; }
 
 private:
-    struct Motor {
-        bool enabled{};
-        MotorTarget target{};
-        double position{}, velocity{}, torque{}, temperature{26};
-    };
-    std::array<Motor, 3> motors_{};
-    DamiaoMitCodec codec_;
+    std::vector<std::unique_ptr<IVirtualBusNode>> nodes_;
     uint64_t transmissions_{};
 };
 class VirtualWispUsbDevice {
@@ -38,6 +38,7 @@ public:
     TestGate& gate();
     uint64_t bus_tx_count() const;
     void set_telemetry_hz(unsigned);
+    void add_node(std::unique_ptr<IVirtualBusNode>);
     void inject_bus_off(bool);
     void inject_error_counters(uint8_t tec, uint8_t rec);
     void inject_rx_overruns(uint32_t delta);

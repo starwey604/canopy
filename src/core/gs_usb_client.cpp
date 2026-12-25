@@ -39,11 +39,12 @@ std::optional<Timing> calculate_bittiming(uint32_t clock, const timing_limits& l
     }
     return best;
 }
-std::vector<uint8_t> serialize(const gs_host_frame& h) {
+size_t serialize_into(const gs_host_frame& h, std::span<uint8_t, 80> buffer) {
     const auto& f = h.frame;
     if (f.dlc > (f.fd ? 64 : 8))
         throw std::invalid_argument("Bad gs_usb frame length");
-    std::vector<uint8_t> bytes((f.fd ? 76 : 20) + (h.timestamped ? 4 : 0));
+    auto bytes = buffer.first((f.fd ? 76 : 20) + (h.timestamped ? 4 : 0));
+    std::ranges::fill(bytes, 0);
     auto p = bytes.data();
     le::put32(p, h.echo_id);
     le::put32(p + 4, f.id | (f.extended ? 0x80000000u : 0) | (f.rtr ? 0x40000000u : 0) |
@@ -54,7 +55,12 @@ std::vector<uint8_t> serialize(const gs_host_frame& h) {
         std::copy_n(f.data.begin(), f.dlc, p + 12);
     if (h.timestamped)
         le::put32(p + bytes.size() - 4, f.timestamp_us);
-    return bytes;
+    return bytes.size();
+}
+std::vector<uint8_t> serialize(const gs_host_frame& h) {
+    std::array<uint8_t, 80> bytes;
+    auto size = serialize_into(h, bytes);
+    return {bytes.begin(), bytes.begin() + size};
 }
 std::optional<gs_host_frame> deserialize(std::span<const uint8_t> bytes) {
     if (bytes.size() < 12 || bytes[9])
@@ -128,7 +134,8 @@ void GsUsbClient::start(CanBitrateConfig c) {
 }
 void GsUsbClient::stop() {
     running_ = false;
-    pending_.clear();
+    for (auto& echo : pending_)
+        echo.id = gs::rx_echo;
     transfer<gs::gs_device_mode>(*handle_, gs::Mode, gs::gs_device_mode{});
 }
 uint32_t GsUsbClient::timestamp() { return transfer<uint32_t>(*handle_, gs::Timestamp); }
@@ -144,21 +151,24 @@ int GsUsbClient::send(const CanFrame& f, uint32_t timeout) {
             next_echo_ = 0;
         echo = next_echo_++;
         // A lost completion must not exhaust the echo table indefinitely.
-        if (pending_.size() >= 1024)
-            pending_.erase(pending_.begin());
-        auto& sent = pending_[echo];
+        auto& entry = pending_[echo % pending_.size()];
+        entry.id = echo;
+        auto& sent = entry.frame;
         sent = f;
         sent.source = FrameSource::HostTx;
         sent.slot_index = -1;
         std::fill(sent.data.begin() + (f.rtr ? 0 : f.dlc), sent.data.end(), 0);
         sent.dlc = can_dlc_to_len(can_len_to_dlc(f.dlc));
     }
-    auto bytes = gs::serialize({f, echo});
-    int rc = handle_->bulk_out(handle_->out_endpoint(), bytes.data(), bytes.size(), timeout);
-    if (rc == int(bytes.size()))
+    std::array<uint8_t, 80> bytes;
+    auto length = gs::serialize_into({f, echo}, bytes);
+    int rc = handle_->bulk_out(handle_->out_endpoint(), bytes.data(), length, timeout);
+    if (rc == int(length))
         return rc;
     std::lock_guard lock(mutex_);
-    pending_.erase(echo);
+    auto& entry = pending_[echo % pending_.size()];
+    if (entry.id == echo)
+        entry.id = gs::rx_echo;
     return rc < 0 ? rc : int(IoError);
 }
 int GsUsbClient::receive(CanFrame& f, uint32_t timeout) {
@@ -175,10 +185,10 @@ int GsUsbClient::receive(CanFrame& f, uint32_t timeout) {
     if (f.source == FrameSource::HostTx) {
         // CANnectivity only preserves the echo ID, channel and flags.
         std::lock_guard lock(mutex_);
-        if (auto p = pending_.find(h->echo_id); p != pending_.end()) {
-            f = p->second;
+        if (auto& p = pending_[h->echo_id % pending_.size()]; p.id == h->echo_id) {
+            f = p.frame;
             f.timestamp_us = h->frame.timestamp_us;
-            pending_.erase(p);
+            p.id = gs::rx_echo;
         }
     }
     if (h->timestamped) {

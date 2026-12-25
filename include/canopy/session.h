@@ -3,6 +3,7 @@
 #include "canopy/slcan_backend.h"
 #include "canopy/virtual_wisp_usb.h"
 #include <wisp_ext.h>
+#include "canopy/devices/damiao.h"
 #include <functional>
 #include <compare>
 
@@ -66,6 +67,8 @@ struct SessionSnapshot {
     uint64_t capture_epoch{}, trace_sequence{}; // sequence restarts on clear/attach
     std::string banner;
     std::vector<AggregatedFrameRow> rows;
+    std::vector<DiscoveryCandidate> discoveries;
+    std::vector<DeviceInstanceSnapshot> devices;
     std::vector<DiscoveredDevice> discovered_devices;
     std::vector<MotorInstance> motors;
     std::array<SlotState, 8> slots{};
@@ -76,7 +79,8 @@ public:
     explicit CanopySession(std::shared_ptr<IUsbTransport> usb = {},
                            std::shared_ptr<VirtualWispUsbDevice> demo = {},
                            std::shared_ptr<ISocketCanBackend> socket = {}, size_t trace_capacity = 50000,
-                           std::shared_ptr<ISlcanBackend> slcan = {});
+                           std::shared_ptr<ISlcanBackend> slcan = {},
+                           DeviceRegistry registry = default_device_registry());
     ~CanopySession();
     std::vector<AdapterDescriptor> enumerate_adapters() const;
     std::shared_ptr<VirtualWispUsbDevice>
@@ -85,6 +89,7 @@ public:
     void disconnect();
     void request_shutdown();
     SessionSnapshot snapshot() const;
+    const DeviceRegistry& device_registry() const noexcept;
     // Invoked on the owner thread, outside locks. Post to the UI rather than waiting for it.
     void set_notify_callback(std::function<void()>);
     std::vector<CanFrame> trace(size_t latest = 50000) const;
@@ -95,6 +100,11 @@ public:
     bool configure_slot(uint8_t slot, SlotConfig);
     bool control_slots(sched_action_t action, uint8_t mask);
     bool refresh_scheduler();
+    uint64_t bind_device(std::string_view family_id, std::string name, std::any config);
+    uint64_t bind_discovery(const DiscoveryCandidate&);
+    bool unbind_device(uint64_t);
+    bool set_device_enabled(uint64_t, bool);
+    bool send_device_command(uint64_t, std::any);
     uint64_t bind_motor(std::string name, DeviceProfile profile, uint32_t tx_id, uint32_t rx_id);
     bool unbind_motor(uint64_t instance_id);
     bool set_motor_enabled(uint64_t, bool);

@@ -3,7 +3,6 @@
 #include <mutex>
 #include <optional>
 #include <span>
-#include <map>
 
 namespace canopy {
 namespace gs {
@@ -65,6 +64,7 @@ struct Timing {
 };
 std::optional<Timing> calculate_bittiming(uint32_t clock, const timing_limits&, uint32_t bitrate,
                                           bool data_phase = false, double sample_point = 0.0);
+size_t serialize_into(const gs_host_frame&, std::span<uint8_t, 80>);
 std::vector<uint8_t> serialize(const gs_host_frame&);
 std::optional<gs_host_frame> deserialize(std::span<const uint8_t>);
 } // namespace gs
@@ -96,6 +96,10 @@ private:
     bool running_{};
     uint64_t last_stamp_{};
     std::mutex mutex_;
-    std::map<uint32_t, CanFrame> pending_;
+    struct Echo {
+        uint32_t id = gs::rx_echo;
+        CanFrame frame;
+    };
+    std::array<Echo, 1024> pending_{};
 };
 } // namespace canopy

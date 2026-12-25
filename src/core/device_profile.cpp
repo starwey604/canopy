@@ -67,4 +67,22 @@ const DeviceProfile& DeviceProfile::dm4310() {
     static const auto profile = from_json(builtin_dm4310);
     return profile;
 }
+static DeviceProfile with_ranges(const char* model, double velocity) {
+    auto p = DeviceProfile::dm4310();
+    p.model = model;
+    p.ranges.v_min = -velocity;
+    p.ranges.v_max = velocity;
+    p.ranges.t_min = -28;
+    p.ranges.t_max = 28;
+    p.validate();
+    return p;
+}
+const DeviceProfile& DeviceProfile::dm4340() {
+    static const auto p = with_ranges("DM4340", 8);
+    return p;
+}
+const DeviceProfile& DeviceProfile::dm4340p() {
+    static const auto p = with_ranges("DM4340P", 10);
+    return p;
+}
 } // namespace canopy

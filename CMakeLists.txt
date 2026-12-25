@@ -90,6 +90,9 @@ configure_file(cmake/dm4310.h.in generated/dm4310.h @ONLY)
 add_library(canopy_core STATIC
     src/core/version.cpp
     src/core/session.cpp
+    src/devices/registry.cpp
+    src/devices/damiao/damiao_driver.cpp
+    src/devices/damiao/damiao_virtual.cpp
     src/core/astrial_usb_transport.cpp
     src/core/socketcan_backend.cpp
     src/core/slcan_backend.cpp
@@ -99,13 +102,16 @@ add_library(canopy_core STATIC
     src/core/wisp_ext_client.cpp
     src/core/ota_image.cpp
     src/core/device_profile.cpp
-    src/core/damiao_codec.cpp)
+    src/devices/damiao/damiao_codec.cpp)
 target_include_directories(canopy_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(canopy_core PUBLIC include)
 target_link_libraries(canopy_core
     PUBLIC canopy_wisp_protocol Wirelink::cpp_usb_ctrl Threads::Threads
     PRIVATE wispcan::wispcan canopy_wisp_ctrl_device astrial::usb astrial::serial nlohmann_json::nlohmann_json)
 canopy_target(canopy_core)
+if(WIN32)
+    target_link_libraries(canopy_core PRIVATE winmm)
+endif()
 
 if(CANOPY_BUILD_GUI)
     set(assets "${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -125,6 +131,8 @@ if(CANOPY_BUILD_GUI)
         src/ui/bus_view.cpp
         src/ui/tx_pane.cpp
         src/ui/devices_view.cpp
+        src/devices/ui_registry.cpp
+        src/devices/damiao/damiao_card.cpp
         src/ui/dual_track_slider.cpp
         src/ui/diagnostics_panel.cpp
         "${resources}")

@@ -66,25 +66,7 @@ std::string highlight(const AggregatedFrameRow& r, bool dark) {
     return result;
 }
 std::string decode(const CanFrame& f) {
-    static const DamiaoMitCodec codec;
-    if (looks_like_damiao_feedback(f)) {
-        auto t = *codec.decode_feedback(f);
-        return std::format("达妙 MIT · #{}   状态 0x{:X}\n位置   {:+.3f} rad\n速度   {:+.2f} rad/s\n力矩   "
-                           "{:+.2f} N·m\n温度   {} / {} °C",
-                           t.motor_id, t.status, t.pos, t.vel, t.torque, t.t_mos, t.t_rotor);
-    }
-    if ((f.source == FrameSource::HostTx || f.source == FrameSource::McuSlot) && f.id <= 0x7ff &&
-        !f.extended && !f.fd && f.dlc == 8) {
-        if (auto t = codec.decode_command(f))
-            return std::format("MIT 指令解析\n位置   {:+.3f} rad\n速度   {:+.2f} rad/s\nKp {:.1f}    Kd "
-                               "{:.2f}\n力矩   {:+.2f} N·m",
-                               t->p_des, t->v_des, t->kp, t->kd, t->t_ff);
-        if (f.data[7] >= 252 && f.data[7] <= 254)
-            return std::string("达妙 MIT · ") + (f.data[7] == 252   ? "使能"
-                                                 : f.data[7] == 253 ? "失能"
-                                                                    : "设零");
-    }
-    return {};
+    return default_device_registry().decode_frame_detail(f);
 }
 } // namespace
 class FrameItem final : public Glib::Object {
@@ -430,8 +412,7 @@ void BusView::trace(const SessionSnapshot& s) {
         item->trace = true;
         item->row.latest = f;
         item->row.count = ++seq;
-        if (looks_like_damiao_feedback(f))
-            item->row.decoded_summary = std::format("Damiao #{}", f.data[0] & 15);
+        default_device_registry().decode_frame_summary(f, item->row.decoded_summary);
         items_.push_back(item);
         if (matches(item))
             added.push_back(item);

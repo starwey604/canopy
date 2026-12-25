@@ -201,3 +201,29 @@ example, including cancellation at a deterministic chunk boundary and shutdown.
   Feedback offsets count from the most significant bit of byte 0, following
   the [Damiao frame layout](https://files.seeedstudio.com/products/Damiao/DM-J4310-en.pdf#page=9).
   Soft limits are workbench defaults, separate from the codec ranges.
+
+### Add a device family
+
+Start with [the Damiao plugin](src/devices/damiao/) or the smaller
+[two-slot test controller](tests/test_device_plugins.cpp). Plugins are built
+into Canopy; there is no shared-library ABI or runtime loader.
+
+1. Define your bind config, command and immutable snapshot types. Implement
+   [IDeviceFamily and IDeviceDriver](include/canopy/device_driver.h). Register
+   the family in `src/devices/registry.cpp` and add its sources to CMake.
+   Manual binds supply the typed config in a `std::any`; discovery binds
+   supply the candidate's `shared_ptr<const void>` in that same envelope.
+   A family owns both sides of this type-erasure boundary.
+2. Claim every TX byte range used by a binding. Drivers contributing to
+   one classic frame stage only their own bytes on **every** active tick;
+   unused bytes start at zero each cycle. Return the desired interval in
+   microseconds (zero when idle). The fastest driver sets the bus cadence.
+   Handle a failed staging call; never silently omit a safe output.
+3. Decode matching RX frames into driver state and reuse the supplied
+   summary string. Probe passively: append only newly identified candidates
+   with stable family-qualified keys. Mark alternative interpretations
+   ambiguous so bulk binding won't choose one on the user's behalf.
+4. Register a GTK bind form and card in `src/devices/ui_registry.cpp`.
+   The card reads immutable snapshots, never the live driver. For offline
+   testing, add an [IVirtualBusNode](include/canopy/virtual_bus_node.h) with
+   `session.virtual_device()->add_node(...)`. All nodes see the same TX frame.
