@@ -4,13 +4,14 @@
 
 namespace canopy::ui {
 namespace {
-constexpr uint32_t nominal[] = {125000, 250000, 500000, 1000000},
-                   data[] = {1000000, 2000000, 4000000, 5000000};
+constexpr uint32_t nominal[] = {10000, 20000, 50000, 100000, 125000, 250000, 500000, 800000, 1000000},
+                   data[] = {1000000, 2000000, 4000000, 5000000, 8000000};
 constexpr double nominal_points[] = {0, 0.875, 0.8, 0.75}, data_points[] = {0, 0.75, 0.8};
 }
 AdapterPopover::AdapterPopover(CanopySession& session)
-    : session_(session), nominal_({"125 kbit/s", "250 kbit/s", "500 kbit/s", "1 Mbit/s"}),
-      data_({"1 Mbit/s", "2 Mbit/s", "4 Mbit/s", "5 Mbit/s"}),
+    : session_(session), nominal_({"10 kbit/s", "20 kbit/s", "50 kbit/s", "100 kbit/s",
+                                   "125 kbit/s", "250 kbit/s", "500 kbit/s", "800 kbit/s", "1 Mbit/s"}),
+      data_({"1 Mbit/s", "2 Mbit/s", "4 Mbit/s", "5 Mbit/s", "8 Mbit/s"}),
       nominal_sp_({"自动 (FD 87.5%)", "87.5%", "80%", "75%"}), data_sp_({"自动 (75%)", "75%", "80%"}) {
     auto& panel = box(10, Gtk::Orientation::VERTICAL);
     panel.set_margin(10);
@@ -29,7 +30,7 @@ AdapterPopover::AdapterPopover(CanopySession& session)
         row.append(input);
         panel.append(row);
     };
-    nominal_.set_selected(3);
+    nominal_.set_selected(8);
     data_.set_selected(3);
     fd_.set_active(true);
     field("仲裁波特率", nominal_);
@@ -49,6 +50,7 @@ AdapterPopover::AdapterPopover(CanopySession& session)
     connect_.add_css_class("canopy-primary");
     set_child(panel);
     refresh_.signal_clicked().connect([this] { enumerate(); });
+    adapter_.property_selected().signal_changed().connect([this] { update(session_.snapshot()); });
     fd_.property_active().signal_changed().connect([this] { update(session_.snapshot()); });
     connect_.signal_clicked().connect([this] {
         if (session_.snapshot().connected)
@@ -60,6 +62,8 @@ AdapterPopover::AdapterPopover(CanopySession& session)
             CanBitrateConfig cfg{nominal[nominal_.get_selected()], data[data_.get_selected()],
                                  fd_.get_active(), listen_.get_active(), loop_.get_active(),
                                  nominal_points[nominal_sp_.get_selected()], data_points[data_sp_.get_selected()]};
+            if (list_[index].kind == BackendKind::Slcan)
+                cfg.nominal_sample_point = cfg.data_sample_point = 0;
             if (!session_.connect(list_[index].id, cfg)) {
                 update(session_.snapshot());
                 return;
@@ -85,6 +89,7 @@ void AdapterPopover::enumerate() {
         if (d.id == id)
             selected = names.size();
         std::string prefix = d.kind == BackendKind::UsbWispNative ? "WispNative · "
+                             : d.kind == BackendKind::Slcan       ? "SLCAN · "
                              : d.kind == BackendKind::SocketCan   ? "SocketCAN · "
                              : d.kind == BackendKind::UsbGsUsb    ? "USB · "
                                                                   : "";
@@ -96,21 +101,32 @@ void AdapterPopover::enumerate() {
 }
 void AdapterPopover::update(const SessionSnapshot& s) {
     bool edit = !s.connected && !upgrading(s);
+    auto index = adapter_.get_selected();
+    bool slcan = index < list_.size() && list_[index].kind == BackendKind::Slcan;
+    bool fd_capable = !slcan || list_[index].supports_fd;
+    if (edit && slcan) {
+        loop_.set_active(false);
+        if (!fd_capable)
+            fd_.set_active(false);
+    }
     adapter_.set_sensitive(edit);
     refresh_.set_sensitive(edit);
     nominal_.set_sensitive(edit);
-    nominal_sp_.set_sensitive(edit);
-    fd_.set_sensitive(edit);
-    data_sp_.set_sensitive(edit && fd_.get_active());
+    nominal_sp_.set_sensitive(edit && !slcan);
+    fd_.set_sensitive(edit && fd_capable);
+    data_sp_.set_sensitive(edit && !slcan && fd_.get_active());
     data_.set_sensitive(edit && fd_.get_active());
     listen_.set_sensitive(edit);
-    loop_.set_sensitive(edit);
+    loop_.set_sensitive(edit && !slcan);
     connect_.set_sensitive(!upgrading(s) && (s.connected || !list_.empty()));
     const char* action = s.connected ? "断开" : "连接";
     if (connect_.get_label() != action)
         connect_.set_label(action);
     auto& c = s.config;
     text(actual_, !s.connected ? s.banner
+                  : s.adapter.kind == BackendKind::Slcan
+                      ? std::format("SLCAN · {:g} Mbit/s", c.nominal_bitrate / 1e6) +
+                            (c.fd ? std::format(" / {:g} Mbit/s FD", c.data_bitrate / 1e6) : "")
                   : s.adapter.kind == BackendKind::SocketCan
                       ? "SocketCAN 波特率由系统配置"
                       : std::format("实际速率 · {:g} Mbit/s ({:g}%)", c.nominal_bitrate / 1e6,

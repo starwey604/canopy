@@ -169,6 +169,7 @@ void MainWindow::refresh() {
     text(protocol_, !s.connected                               ? ""
                     : s.is_wisp_native                         ? "WispNative · 512B Bulk"
                     : s.has_wisp_ext                           ? "Wirelink EP0"
+                    : s.adapter.kind == BackendKind::Slcan     ? "SLCAN"
                     : s.adapter.kind == BackendKind::SocketCan ? "SocketCAN"
                                                                : "gs_usb");
     text(counts_, std::format("{} 行  ·  时间流 {} 帧", s.rows.size(), s.trace_size));

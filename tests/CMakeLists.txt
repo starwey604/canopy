@@ -16,7 +16,7 @@ if(CANOPY_BUILD_GUI AND CANOPY_BUILD_UI_TESTS)
     set_tests_properties(ui test_ui_workbench PROPERTIES TIMEOUT 40 SKIP_RETURN_CODE 77)
 endif()
 
-foreach(test IN ITEMS test_astrial_adapter test_wisp_ext_rpc test_gs_usb_and_virtual test_session_motors_and_ota)
+foreach(test IN ITEMS test_slcan test_astrial_adapter test_wisp_ext_rpc test_gs_usb_and_virtual test_session_motors_and_ota)
     add_executable(${test} ${test}.cpp)
     target_link_libraries(${test} PRIVATE canopy_core)
     canopy_target(${test})
@@ -26,3 +26,9 @@ endforeach()
 
 target_include_directories(test_astrial_adapter PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 target_link_libraries(test_astrial_adapter PRIVATE astrial::usb)
+
+target_include_directories(test_slcan PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(test_slcan PRIVATE astrial::serial)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(test_slcan PRIVATE util)
+endif()

@@ -1,5 +1,6 @@
 #pragma once
 #include "canopy/socketcan_backend.h"
+#include "canopy/slcan_backend.h"
 #include "canopy/virtual_wisp_usb.h"
 #include <wisp_ext.h>
 #include <functional>
@@ -74,7 +75,8 @@ class CanopySession {
 public:
     explicit CanopySession(std::shared_ptr<IUsbTransport> usb = {},
                            std::shared_ptr<VirtualWispUsbDevice> demo = {},
-                           std::shared_ptr<ISocketCanBackend> socket = {}, size_t trace_capacity = 50000);
+                           std::shared_ptr<ISocketCanBackend> socket = {}, size_t trace_capacity = 50000,
+                           std::shared_ptr<ISlcanBackend> slcan = {});
     ~CanopySession();
     std::vector<AdapterDescriptor> enumerate_adapters() const;
     std::shared_ptr<VirtualWispUsbDevice>

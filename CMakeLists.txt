@@ -54,7 +54,7 @@ if(NOT TARGET astrial::usb)
     if(IS_DIRECTORY "${CANOPY_ASTRIAL_DIR}")
         add_subdirectory("${CANOPY_ASTRIAL_DIR}" astrial EXCLUDE_FROM_ALL)
     else()
-        find_package(astrial CONFIG REQUIRED COMPONENTS usb)
+        find_package(astrial CONFIG REQUIRED COMPONENTS usb serial)
     endif()
 endif()
 if(NOT TARGET Wirelink::cpp_usb_ctrl)
@@ -92,6 +92,7 @@ add_library(canopy_core STATIC
     src/core/session.cpp
     src/core/astrial_usb_transport.cpp
     src/core/socketcan_backend.cpp
+    src/core/slcan_backend.cpp
     src/core/virtual_can_bus.cpp
     src/core/virtual_wisp_usb.cpp
     src/core/gs_usb_client.cpp
@@ -103,7 +104,7 @@ target_include_directories(canopy_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gene
 target_include_directories(canopy_core PUBLIC include)
 target_link_libraries(canopy_core
     PUBLIC canopy_wisp_protocol Wirelink::cpp_usb_ctrl Threads::Threads
-    PRIVATE wispcan::wispcan canopy_wisp_ctrl_device astrial::usb nlohmann_json::nlohmann_json)
+    PRIVATE wispcan::wispcan canopy_wisp_ctrl_device astrial::usb astrial::serial nlohmann_json::nlohmann_json)
 canopy_target(canopy_core)
 
 if(CANOPY_BUILD_GUI)

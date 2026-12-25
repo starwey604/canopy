@@ -55,12 +55,13 @@ struct CanopySession::Impl {
     std::shared_ptr<IUsbTransport> usb;
     std::shared_ptr<VirtualUsbTransport> demos;
     std::shared_ptr<ISocketCanBackend> socket;
+    std::shared_ptr<ISlcanBackend> slcan;
     std::shared_ptr<IUsbDeviceHandle> handle;
     std::unique_ptr<GsUsbClient> gs;
     std::unique_ptr<WispExtClient> ext;
     std::unique_ptr<wispcan::WispDevice> native;
     bool injected_usb;
-    bool socket_open{};
+    bool socket_open{}, slcan_open{};
     std::mutex owner, publication, rx_mutex, trace_mutex, join_mutex;
     std::thread::id worker_id;
     std::condition_variable wake;
@@ -90,10 +91,12 @@ struct CanopySession::Impl {
     std::jthread worker;
 
     Impl(std::shared_ptr<IUsbTransport> u, std::shared_ptr<VirtualWispUsbDevice> demo,
-         std::shared_ptr<ISocketCanBackend> sock, size_t cap)
+         std::shared_ptr<ISocketCanBackend> sock, size_t cap, std::shared_ptr<ISlcanBackend> serial)
         : usb(u ? u : std::make_shared<AstrialUsbTransport>()),
           demos(std::dynamic_pointer_cast<VirtualUsbTransport>(usb)),
-          socket(sock ? sock : std::make_shared<SocketCanBackend>()), injected_usb(bool(u)), capacity(cap) {
+          socket(sock ? sock : std::make_shared<SocketCanBackend>()),
+          slcan(serial ? std::move(serial) : u ? nullptr : std::make_shared<SlcanBackend>()),
+          injected_usb(bool(u)), capacity(cap) {
         if (!demos)
             demos =
                 demo ? std::make_shared<VirtualUsbTransport>(demo) : std::make_shared<VirtualUsbTransport>();
@@ -107,6 +110,8 @@ struct CanopySession::Impl {
         if (usb != demos)
             append(usb->enumerate());
         append(socket->enumerate());
+        if (slcan)
+            append(slcan->enumerate());
         if (!injected_usb) {
             try {
                 for (const auto& a : wispcan::WispDevice::enumerate(true)) {
@@ -296,7 +301,9 @@ struct CanopySession::Impl {
             }
             while (!stop.stop_requested()) {
                 CanFrame f;
-                int rc = gs ? gs->receive(f, 50) : socket->receive(f, 50);
+                int rc = gs         ? gs->receive(f, 50)
+                         : slcan_open ? slcan->receive(f, 50)
+                                      : socket->receive(f, 50);
                 if (stop.stop_requested())
                     break;
                 if (rc == Timeout || !rc)
@@ -328,8 +335,12 @@ struct CanopySession::Impl {
                 socket->close();
                 socket_open = false;
             }
-            reader.join();
         }
+        if (slcan_open)
+            slcan->close(); // Wake receive() before joining; keep the reader's selector stable.
+        if (reader.joinable())
+            reader.join();
+        slcan_open = false;
         std::lock_guard lock(rx_mutex);
         incoming.clear();
         lost = false;
@@ -342,7 +353,8 @@ struct CanopySession::Impl {
         }
         for (const auto& f : batch)
             observe(f);
-        if (auto n = drops.exchange(0) + (handle ? handle->take_rx_drops() : 0)) {
+        auto transport_drops = handle ? handle->take_rx_drops() : slcan_open ? slcan->take_rx_drops() : 0;
+        if (auto n = drops.exchange(0) + transport_drops) {
             s.host_rx_drops += n;
             changed = true;
         }
@@ -350,11 +362,14 @@ struct CanopySession::Impl {
     bool transmit(const CanFrame& f) {
         if (!s.channel_started || s.config.listen_only || !valid_tx(f) || (f.fd && !s.config.fd))
             return false;
-        if (native) {
-            native->send(to_sdk(f));
+        if (native || slcan_open) {
+            if (native)
+                native->send(to_sdk(f));
+            else if (slcan->send(f) <= 0)
+                return false;
             auto echo = f;
             echo.source = FrameSource::HostTx;
-            echo.timestamp_us = bus_stamp + (now_us() - bus_sampled_at);
+            echo.timestamp_us = native ? bus_stamp + (now_us() - bus_sampled_at) : now_us();
             std::lock_guard lock(rx_mutex);
             queue_frame(echo);
             wake.notify_all();
@@ -595,6 +610,10 @@ struct CanopySession::Impl {
             if (adapter.kind == BackendKind::UsbWispNative) {
                 native = wispcan::WispDevice::open(id);
                 s.is_wisp_native = true;
+            } else if (adapter.kind == BackendKind::Slcan) {
+                require(!cfg.fd || adapter.supports_fd, "SLCAN adapter does not support CAN FD");
+                slcan_open = slcan && slcan->open(id, cfg);
+                require(slcan_open, "Cannot open SLCAN adapter");
             } else if (adapter.kind == BackendKind::SocketCan) {
                 socket_open = socket->open(id, cfg);
                 require(socket_open, "Cannot open SocketCAN");
@@ -908,8 +927,9 @@ struct CanopySession::Impl {
     }
 };
 CanopySession::CanopySession(std::shared_ptr<IUsbTransport> u, std::shared_ptr<VirtualWispUsbDevice> d,
-                             std::shared_ptr<ISocketCanBackend> sc, size_t cap)
-    : impl_(std::make_unique<Impl>(std::move(u), std::move(d), std::move(sc), cap)) {}
+                             std::shared_ptr<ISocketCanBackend> sc, size_t cap,
+                             std::shared_ptr<ISlcanBackend> slcan)
+    : impl_(std::make_unique<Impl>(std::move(u), std::move(d), std::move(sc), cap, std::move(slcan))) {}
 CanopySession::~CanopySession() { request_shutdown(); }
 std::vector<AdapterDescriptor> CanopySession::enumerate_adapters() const { return impl_->enumerate(); }
 std::shared_ptr<VirtualWispUsbDevice> CanopySession::virtual_device(const std::string& id) const {

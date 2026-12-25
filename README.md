@@ -20,6 +20,14 @@ workbench and the tests can run without a USB adapter or motor.
 4. Disconnect and choose **Virtual Generic gs_usb** to try host scheduling
    without Wisp extensions.
 
+## Connect a serial CAN adapter
+
+Choose the **SLCAN** entry for a Lawicel-compatible CANable, CANtact or USBtin
+serial port. CANable 2.0 supports CAN FD with or without BRS; use 2 or 5 Mbit/s
+for the stock firmware. The 1, 4 and 8 Mbit/s data presets require compatible
+firmware. Listen-only mode is available; sample points are fixed by the adapter.
+Transmitted frames in Bus View are host echoes, not bus acknowledgements.
+
 ## Switch a WispCAN FD between USB modes
 
 Connect the physical adapter and open **诊断与 OTA**. Click **切换至 WispNative 固件**
@@ -50,7 +58,7 @@ Canopy builds the WispNative v1 C++ SDK from `../wispcan-sdk` (override
 Use **Astrial v0.2.0** with USB support. CMake looks in `../astrial`;
 set `-DCANOPY_ASTRIAL_DIR=/path/to/astrial` to use another checkout.
 If the directory does not exist, CMake looks for an installed `astrial`
-package with the `usb` component via `CMAKE_PREFIX_PATH`.
+package with the `usb` and `serial` components via `CMAKE_PREFIX_PATH`.
 
 Use Wirelink and WLC **v1.0.0**. CMake looks for the Wirelink checkout at
 `../wirelink` and the host `wlc` binary under `../wlc/target/release`,

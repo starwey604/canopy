@@ -41,6 +41,7 @@ enum class BackendKind {
     UsbGsUsb,
     SocketCan,
     UsbWispNative,
+    Slcan,
     LibusbGsUsb = UsbGsUsb
 };
 struct AdapterDescriptor {
