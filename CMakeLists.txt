@@ -98,6 +98,7 @@ configure_file(cmake/dm4310.h.in generated/dm4310.h @ONLY)
 add_library(canopy_core STATIC
     src/core/version.cpp
     src/core/session.cpp
+    src/core/telemetry.cpp
     src/devices/registry.cpp
     src/devices/dji_rm/dji_driver.cpp
     src/devices/dji_rm/dji_virtual.cpp
@@ -138,12 +139,20 @@ if(CANOPY_BUILD_GUI)
         src/ui/main_window.cpp
         src/ui/adapter_popover.cpp
         src/ui/sparkline_widget.cpp
+        src/ui/waveform_widget.cpp
         src/ui/bus_view.cpp
         src/ui/tx_pane.cpp
         src/ui/devices_view.cpp
+        src/ui/modal_dialog.cpp
+        src/ui/add_device_dialog.cpp
+        src/ui/window_manager.cpp
+        src/ui/device_detail_window.cpp
+        src/ui/mode_segmented_bar.cpp
         src/devices/ui_registry.cpp
         src/devices/dji_rm/dji_card.cpp
+        src/devices/dji_rm/dji_detail_panel.cpp
         src/devices/damiao/damiao_card.cpp
+        src/devices/damiao/damiao_detail_panel.cpp
         src/ui/dual_track_slider.cpp
         src/ui/diagnostics_panel.cpp
         "${resources}")

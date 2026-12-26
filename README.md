@@ -9,7 +9,7 @@ workbench and the tests can run without a USB adapter or motor.
    click **连接**. **总线** starts in ID aggregation. Right-click a row to
    prepare a transmission, configure a periodic slot or prefill a binding.
    Presets only fill fields; SET does not start a slot.
-2. In **设备**, bind a passively discovered DM4310. Click **使能** before
+2. In **设备**, bind a passively discovered **达妙** motor. Click **使能** before
    moving the target. **电机急停 (全部失能)** in the **设备** toolbar turns
    crimson when a motor is enabled. It disables every bound motor and stops
    all periodic slots. On **总线**, use **全部停止** to stop slots alone.
@@ -20,20 +20,43 @@ workbench and the tests can run without a USB adapter or motor.
 4. Disconnect and choose **Virtual Generic gs_usb** to try host scheduling
    without Wisp extensions.
 
+## Try Damiao V1.3
+
+In **设备 → 添加设备 → 达妙**, enter the ESC and Master IDs. The virtual
+pairs are `0x01/0x11`, `0x02/0x12` and `0x03/0x13`. The GUI reads the mode,
+mapping limits and firmware on connection. While enabled it repeats the
+target every millisecond. Switching between **MIT**, **位置速度**, **速度**
+and **力位混控** disables the motor; check the target before enabling again.
+
+Open **详情** for the waveform and register editor. **写入修改** changes RAM;
+use **保存到 Flash** separately to retain settings across a virtual power cycle.
+The editor displays TIMEOUT in milliseconds (20 ticks/ms). For CAN FD, match
+the adapter to the motor's `can_br` data rate. Headless bindings remain
+event-driven unless you specify `control_period_us`; send
+`DamiaoSyncEssentials{}` explicitly to read the motor settings.
+
 ## Try a RoboMaster control loop
 
 The same virtual bus hosts a C610/M2006 (#1), C620/M3508 (#2) and GM6020 (#1).
-Choose **速度 PID** on a motor card, enable it and set an output-shaft target in
-rad/s. **位置 PID** uses a position target in radians; **设零** makes the current
-shaft angle zero. In **直控**, commands are amperes except in GM6020 voltage
-mode, which uses signed voltage counts (25000 = 24 V).
+Select a mode on the card, then click **使能**. **速度** uses rad/s and
+**位置** uses radians at the output shaft. **设零** sets the current angle to
+zero. Direct drive accepts A or N·m, or signed counts or volts on GM6020
+voltage drives (25000 = 24 V at nominal bus voltage).
+
+**MIT** runs a host-side spring and damper at 1 kHz. Set position with the
+slider, then adjust stiffness, damping, velocity and feedforward torque below.
+Open **详情** to inspect the waveform, set gear ratio and torque constant,
+or tune the two PID loops and safety limits. GM6020 voltage MIT estimates
+voltage from winding resistance and rotor speed; use current mode for
+closed-loop current control.
 
 Feedback IDs 0x205–0x208 have two possible bindings. Choose the actual model;
 bulk bind leaves these for manual selection. GM6020 current control requires
 firmware 1.0.11.2 or later. The simulator defaults to current mode.
 
 Virtual telemetry defaults to 25 Hz for browsing. For fast multi-turn control
-use `VirtualWispUsbDevice::set_telemetry_hz(1000)`, as in `test_dji_rm`: unwrapping
+select **详情 → 虚拟总线反馈切换至 1 kHz** or call
+`VirtualWispUsbDevice::set_telemetry_hz(1000)` as in `test_dji_rm`. Unwrapping
 requires less than half a rotor turn between consecutive measurements.
 
 ## Connect a serial CAN adapter

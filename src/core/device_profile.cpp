@@ -67,6 +67,16 @@ const DeviceProfile& DeviceProfile::dm4310() {
     static const auto profile = from_json(builtin_dm4310);
     return profile;
 }
+const DeviceProfile& DeviceProfile::damiao_default() {
+    static const auto profile = [] {
+        auto p = dm4310();
+        p.model = "Damiao";
+        p.soft_limits = p.ranges;
+        p.truncate_mit = true;
+        return p;
+    }();
+    return profile;
+}
 static DeviceProfile with_ranges(const char* model, double velocity) {
     auto p = DeviceProfile::dm4310();
     p.model = model;

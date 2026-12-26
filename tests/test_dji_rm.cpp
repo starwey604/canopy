@@ -120,6 +120,225 @@ void encoder_and_pid() {
         cycle();
     CHECK(thread_new_calls() == before);
 }
+void impedance() {
+    auto c610 = dji_spec(C610_M2006), c620 = dji_spec(C620_M3508), gm = dji_spec(GM6020);
+    CHECK(c610.gear == 36 && c610.kt == .18 && c610.kt_rotor == .005 && c610.r_phase == .461 &&
+          c610.ke_rotor == .00805 && c610.amps == 10 && c610.raw_current == 10000 && c610.rated_torque == 1 &&
+          c610.peak_torque == 1.8);
+    CHECK(c620.gear == 3591. / 187 && c620.kt == .30 && c620.kt_rotor == .30 / c620.gear &&
+          c620.r_phase == .194 && c620.ke_rotor == .02032 && c620.amps == 20 && c620.raw_current == 16384 &&
+          c620.rated_torque == 3 && c620.peak_torque == 6);
+    CHECK(gm.kt == .741 && gm.gear == 1 && gm.kt_rotor == .741 && gm.r_phase == 1.8 &&
+          gm.ke_rotor == .71636 && gm.v_bus_nominal == 24 && gm.amps == 3 && gm.raw_current == 16384 &&
+          gm.rated_torque == 1.2 && gm.peak_torque == 2.223);
+    for (auto c : {DjiBindConfig{C610_M2006, 1}, DjiBindConfig{C620_M3508, 2}, DjiBindConfig{GM6020, 1},
+                   DjiBindConfig{GM6020, 1, Voltage}}) {
+        auto d = make_dji_rm_family()->create("impedance", c);
+        auto stream = d->telemetry_stream();
+        CHECK(stream && stream->channel_count() == 10 && stream->channels()[9].key == "voltage_cmd");
+        bool volt = c.drive == Voltage;
+        auto spec = dji_spec(c.model);
+        CanFrame f{.id = dji_rx_id(c), .dlc = 8, .timestamp_us = 1234}, sent;
+        TxBusContext tx([&](auto frames) {
+            sent = frames.front();
+            return true;
+        });
+        auto send = [&](DjiCommand cmd) { CHECK(d->apply_command(cmd, tx)); };
+        std::string summary;
+        summary.reserve(128);
+        TelemetrySample sample;
+        auto read = [&] {
+            CHECK(d->on_rx_frame(f, summary));
+            CHECK(stream->latest(sample) && sample.timestamp_us == f.timestamp_us);
+            f.timestamp_us += 1000;
+        };
+        auto step = [&] {
+            d->tick(.001, tx);
+            CHECK(tx.flush());
+            return word(sent, dji_slot(c).offset);
+        };
+        put(f, 0, 4563);
+        put(f, 2, 19);
+        put(f, 4, spec.raw_current / 2);
+        read();
+        auto measured = c.model == C610_M2006 ? 0x55 : 0xd5;
+        CHECK(sample.valid_mask == measured && !sample.flags);
+        CHECK(d->set_enabled(true, tx));
+        CHECK(step() == 0);
+        read();
+        CHECK(sample.valid_mask == (measured | 0x120 | (volt ? 0x200 : 0)));
+        send(DjiControlMode::Position);
+        auto s = state(*d);
+        CHECK(s.target == s.position);
+        auto t = s.full_tuning;
+        t.pos.kd = t.vel.kd = 10;
+        t.vel.ki = t.vel.kp = 0;
+        send(t);
+        CHECK(step() == 0);
+        send(DjiControlMode::Mit);
+        s = state(*d);
+        CHECK(s.mit_target.p_ref == s.position && !s.mit_target.v_ref && !s.mit_target.t_ff);
+        step();
+        CHECK(std::abs(state(*d).command_torque + s.mit_target.kd * s.velocity) < .0005);
+        send(DjiSetZero{});
+        CHECK(state(*d).position == 0 && state(*d).mit_target.p_ref == 0);
+        send(DjiMitTarget{.1, s.velocity + .2, 1, .2, .02});
+        auto expected = volt ? std::lround((.16 / .741 * 1.8 + .71636 * 19 * turn / 60) / 24 * 25000)
+                             : std::lround(.16 / spec.kt * spec.raw_current / spec.amps);
+        CHECK(step() == expected && state(*d).raw_tx_cmd == expected);
+        read();
+        CHECK(sample.valid_mask == (measured | 0x12a | (volt ? 0x200 : 0)) &&
+              sample.flags == kTelemetryEnabled && sample.mode == 3 && sample.values[1] == .1f &&
+              std::abs(sample.values[5] - .16) < .0005);
+        if (volt) {
+            put(f, 2, 133);
+            read();
+            send(DjiMitTarget{0, 0, 0, 0, .741});
+            CHECK(step() == 8000);
+            auto m = s.mech;
+            m.soft_output_limit = 25000;
+            send(m);
+            CHECK(step() == std::lround((1.8 + .71636 * 133 * turn / 60) / 24 * 25000));
+            auto cfg = s.mit_config;
+            cfg.r_phase = 2;
+            cfg.ke_rotor = .5;
+            cfg.v_bus = 20;
+            send(cfg);
+            CHECK(step() == std::lround((2 + .5 * 133 * turn / 60) / 20 * 25000));
+        } else {
+            auto cfg = s.mit_config;
+            cfg.torque_limit = .12;
+            send(cfg);
+            send(DjiMitTarget{0, 0, 0, 0, -20});
+            CHECK(step() == std::lround(-.12 / spec.kt * spec.raw_current / spec.amps));
+            auto m = s.mech;
+            m.current_limit_a = .1;
+            send(m);
+            CHECK(step() == std::lround(-.1 * spec.raw_current / spec.amps));
+        }
+        auto cycle = [&] {
+            read();
+            step();
+        };
+        cycle();
+        auto before = thread_new_calls();
+        for (int i = 0; i < 1000; i++)
+            cycle();
+        CHECK(thread_new_calls() == before && stream->write_seq() >= 1000);
+        send(DjiControlMode::Position);
+        cycle();
+        before = thread_new_calls();
+        for (int i = 0; i < 1000; i++)
+            cycle();
+        CHECK(thread_new_calls() == before);
+        auto m = state(*d).mech;
+        m.watchdog_ms = 50;
+        send(m);
+        for (int i = 0; i < 60; ++i) {
+            d->tick(.001, tx);
+            CHECK(tx.flush());
+        }
+        CHECK(!d->enabled() && d->disarmed_reason() == "反馈超时已失能" && !state(*d).raw_tx_cmd &&
+              !word(sent, dji_slot(c).offset));
+        read();
+        CHECK(sample.valid_mask == measured);
+        d->on_disconnect();
+        CHECK(d->telemetry_stream() == stream && stream->latest(sample));
+    }
+}
+void arm_before_feedback() {
+    auto d = make_dji_rm_family()->create("waiting", DjiBindConfig{GM6020, 1});
+    TxBusContext tx([](auto batch) { return word(batch.front(), 0) == 0; });
+    CHECK(d->apply_command(DjiCommand{DjiControlMode::Mit}, tx) && d->set_enabled(true, tx));
+    d->tick(.001, tx);
+    CHECK(tx.flush());
+    CanFrame f{.id = 0x205, .dlc = 8};
+    put(f, 0, 4096);
+    std::string summary;
+    CHECK(d->on_rx_frame(f, summary));
+    d->tick(.001, tx);
+    CHECK(tx.flush() && state(*d).mit_target.p_ref == turn / 2);
+}
+void custom_tuning() {
+    DjiBindConfig c{C620_M3508, 2, Current, 2000, 1.};
+    auto family = make_dji_rm_family();
+    auto bare = family->create("bare", c);
+    CHECK(state(*bare).mech.kt_effective == .30 / (3591. / 187));
+    c.custom_kt = .25;
+    auto d = family->create("custom", c);
+    TxBusContext tx([](auto) { return true; });
+    CanFrame f{.id = 0x202, .dlc = 8};
+    std::string summary;
+    put(f, 4, 8192);
+    put(f, 2, 60);
+    CHECK(d->on_rx_frame(f, summary));
+    auto s = state(*d);
+    CHECK(s.torque == 2.5 && std::abs(s.velocity - turn) < 1e-10 && s.mech.kt_effective == .25);
+    auto send = [&](DjiCommand cmd) { return d->apply_command(cmd, tx); };
+    auto m = s.mech;
+    m.soft_pos_limit_active = true;
+    m.pos_limit_min = -1;
+    m.pos_limit_max = 1;
+    CHECK(send(m) && d->set_enabled(true, tx));
+    CHECK(send(DjiControlMode::Position) && send(DjiTarget{5}) && state(*d).target == 1);
+    auto t = s.full_tuning;
+    t.pos = {2, 1, .1, .01, 1, .2};
+    t.vel = {0, 0, .002, 1, 2, .25};
+    CHECK(send(t));
+    CHECK(state(*d).mech.soft_output_limit == 2 && state(*d).tuning.vel_kd == .002);
+    t.vel.d_filter_alpha = 0;
+    CHECK(!send(t));
+    d->tick(.002, tx);
+    CHECK(tx.flush() && state(*d).vel_ref == 1 && state(*d).command == 0);
+    put(f, 2, 30);
+    CHECK(d->on_rx_frame(f, summary));
+    d->tick(.002, tx);
+    CHECK(tx.flush() && std::abs(state(*d).command - turn / 8) < 1e-8);
+    CHECK(send(DjiResetDefaults{}) && state(*d).full_tuning.vel.output_limit == 4);
+    CHECK(send(DjiControlMode::Direct) && tx.flush());
+    CHECK(send(DjiDirectUnit::TorqueNm) && send(DjiTarget{.5}));
+    d->tick(.002, tx);
+    CHECK(tx.flush() && state(*d).command == 2);
+    CHECK(send(DjiDirectUnit::Native) && state(*d).target == 2);
+}
+void virtual_mit() {
+    for (auto c : {DjiBindConfig{C610_M2006, 1}, DjiBindConfig{C620_M3508, 2}, DjiBindConfig{GM6020, 1},
+                   DjiBindConfig{GM6020, 1, Voltage}}) {
+        VirtualCanBus bus(1000);
+        if (c.drive == Voltage)
+            CHECK(bus.set_dji_gm6020_mode(1, Voltage));
+        auto d = make_dji_rm_family()->create("closed loop", c);
+        TxBusContext tx([&](auto frames) {
+            bus.transmit(frames.front());
+            return true;
+        });
+        std::string summary;
+        double now = 0;
+        auto receive = [&] {
+            bus.poll_periodic(now, [&](const CanFrame& f) { d->on_rx_frame(f, summary); });
+        };
+        receive();
+        CHECK(state(*d).measured && d->set_enabled(true, tx));
+        CHECK(d->apply_command(DjiCommand{DjiControlMode::Mit}, tx));
+        auto run = [&](DjiMitTarget t, double expected) {
+            CHECK(d->apply_command(DjiCommand{t}, tx));
+            for (int i = 0; i < 3000; ++i) {
+                d->tick(.001, tx);
+                CHECK(tx.flush());
+                bus.advance(.001);
+                now += .001;
+                receive();
+            }
+            auto s = state(*d);
+            CHECK(d->enabled() && std::abs(s.position - expected) < .05 && std::abs(s.velocity) < .2 &&
+                  std::abs(s.torque) < .05);
+        };
+        auto t = state(*d).mit_target;
+        t.p_ref = 2;
+        run(t, 2);
+        run({0, 0, 2, .2, .3}, .15);
+    }
+}
 void sharing() {
     auto usb = std::make_shared<VirtualUsbTransport>();
     CanopySession session(usb);
@@ -128,6 +347,7 @@ void sharing() {
     CHECK(!bind({C610_M2006, 1, Current, 499}) && !bind({C610_M2006, 1, Current, 10001}));
     auto a = bind({C620_M3508, 5});
     CHECK(a && !bind({GM6020, 1, Voltage}));
+    CHECK(!bind({GM6020, 1, Current}));
     auto b = bind({GM6020, 2, Voltage});
     CHECK(b && session.connect("virtual://wispcan-fd"));
     auto run = [&](uint64_t id, double value) {
@@ -237,6 +457,25 @@ void live() {
             return true;
         },
         4s);
+    // Exercise the session clock, USB feedback and shared 0x200 compositor together.
+    auto hold = [&](int j) {
+        CHECK(session.send_device_command(ids[j], DjiCommand{DjiSetZero{}}));
+        control(j, DjiControlMode::Mit, 2);
+    };
+    auto settled = [&](int j) {
+        auto s = sample(j);
+        return std::abs(s.position - 2) < .05 && std::abs(s.velocity) < .2 && std::abs(s.torque) < .05;
+    };
+    for (int j = 0; j < 3; ++j)
+        hold(j);
+    eventually([&] { return settled(0) && settled(1) && settled(2); }, 4s);
+    CHECK(session.unbind_device(ids[2]) && device->set_dji_gm6020_mode(1, Voltage));
+    ids[2] = session.bind_device("dji_rm", "voltage", DjiBindConfig{GM6020, 1, Voltage});
+    CHECK(ids[2]);
+    eventually([&] { return sample(2).measured; });
+    CHECK(session.set_device_enabled(ids[2], true));
+    hold(2);
+    eventually([&] { return settled(2); }, 4s);
     control(0, DjiControlMode::Direct, 2);
     control(1, DjiControlMode::Direct, -2);
     auto frame = [&](int a, int b) {
@@ -260,11 +499,17 @@ void live() {
         return frame(0, 0);
     });
     CHECK(!session.set_device_enabled(ids[0], true));
+    CHECK(device->inject_dji_fault(0x201, 0));
+    eventually([&] { return session.set_device_enabled(ids[0], true); });
 }
 } // namespace
 int main() try {
     protocol();
     encoder_and_pid();
+    impedance();
+    arm_before_feedback();
+    custom_tuning();
+    virtual_mit();
     sharing();
     voltage();
     live();

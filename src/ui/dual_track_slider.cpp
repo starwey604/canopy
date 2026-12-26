@@ -4,7 +4,10 @@
 #include <gtkmm/adjustment.h>
 #include <cmath>
 namespace canopy::ui {
-DualTrackSlider::DualTrackSlider(const MotorRanges& limits) : Gtk::Box(Gtk::Orientation::VERTICAL, 1) {
+DualTrackSlider::DualTrackSlider(const MotorRanges& limits)
+    : DualTrackSlider(SliderConfig{.min = limits.p_min, .max = limits.p_max}) {
+}
+DualTrackSlider::DualTrackSlider(SliderConfig cfg) : Gtk::Box(Gtk::Orientation::VERTICAL, 1) {
     auto& values = box();
     expand(target_);
     target_.add_css_class("canopy-target");
@@ -17,8 +20,6 @@ DualTrackSlider::DualTrackSlider(const MotorRanges& limits) : Gtk::Box(Gtk::Orie
     plot_.set_draw_func(sigc::mem_fun(*this, &DualTrackSlider::draw));
     layer.set_child(plot_);
     scale_.set_draw_value(false);
-    scale_.set_range(limits.p_min, limits.p_max);
-    scale_.set_increments(.001, .1);
     scale_.add_css_class("canopy-dual-slider");
     scale_.signal_value_changed().connect([this] {
         plot_.queue_draw();
@@ -29,25 +30,41 @@ DualTrackSlider::DualTrackSlider(const MotorRanges& limits) : Gtk::Box(Gtk::Orie
     layer.add_overlay(scale_);
     append(layer);
     auto& ticks = box();
-    auto& lo = label(std::format("{:+.2f}", limits.p_min));
-    auto& hi = label(std::format("{:+.2f}", limits.p_max));
-    lo.set_hexpand(true);
-    hi.set_hexpand(true);
-    hi.set_xalign(1);
-    ticks.append(lo);
-    ticks.append(label("软限位 · rad"));
-    ticks.append(hi);
+    tick_lo_.set_hexpand(true);
+    tick_lo_.set_xalign(0);
+    tick_hi_.set_hexpand(true);
+    tick_hi_.set_xalign(1);
+    ticks.append(tick_lo_);
+    ticks.append(tick_mid_);
+    ticks.append(tick_hi_);
     ticks.add_css_class("canopy-muted");
     ticks.add_css_class("canopy-small");
     append(ticks);
+    configure(cfg);
+}
+void DualTrackSlider::configure(const SliderConfig& cfg) {
+    if (cfg == cfg_)
+        return;
+    cfg_ = cfg;
+    syncing_ = true;
+    scale_.set_range(cfg.min, cfg.max);
+    scale_.set_digits(cfg.precision);
+    scale_.set_increments(cfg.step, cfg.page_step);
+    syncing_ = false;
+    text(tick_lo_, std::format("{:+.2f}", cfg.min));
+    text(tick_mid_, std::format("{} · {}", cfg.caption, cfg.unit));
+    text(tick_hi_, std::format("{:+.2f}", cfg.max));
+    update(scale_.get_value(), position_, scale_.get_sensitive());
+    plot_.queue_draw();
 }
 void DualTrackSlider::update(double target, std::optional<double> measured, bool enabled) {
     syncing_ = true;
     scale_.set_sensitive(enabled);
     scale_.set_value(target);
     syncing_ = false;
-    text(target_, std::format("目标   {:+.3f} rad", target));
-    text(measured_, measured ? std::format("实测   {:+.3f} rad", *measured) : "实测   —");
+    text(target_, std::format("目标   {:+.{}f} {}", target, cfg_->precision, cfg_->unit));
+    text(measured_,
+         measured ? std::format("实测   {:+.{}f} {}", *measured, cfg_->precision, cfg_->unit) : "实测   —");
     if (position_ != measured) {
         position_ = measured;
         plot_.queue_draw();
@@ -57,9 +74,9 @@ void DualTrackSlider::draw(const Cairo::RefPtr<Cairo::Context>& cr, int width, i
     double left = 11, right = width - left, y = height / 2.;
     auto range = scale_.get_adjustment();
     auto x = [&](double value) {
-        return left + (right - left) * std::clamp((value - range->get_lower()) /
-                                                      (range->get_upper() - range->get_lower()),
-                                                  0., 1.);
+        return left + (right - left) *
+                          std::clamp((value - range->get_lower()) / (range->get_upper() - range->get_lower()),
+                                     0., 1.);
     };
     auto color = [&](Gtk::Label& l, double a = 1.) {
         auto c = l.get_color();
@@ -79,8 +96,10 @@ void DualTrackSlider::draw(const Cairo::RefPtr<Cairo::Context>& cr, int width, i
     if (position_) {
         color(measured_);
         double px = x(*position_);
-        cr->rectangle(x(0), y + 2, px - x(0), 4);
-        cr->fill();
+        if (cfg_->show_zero_bar) {
+            cr->rectangle(x(0), y + 2, px - x(0), 4);
+            cr->fill();
+        }
         cr->rectangle(std::round(px) - 1, y - 12, 2, 25);
         cr->fill();
     }

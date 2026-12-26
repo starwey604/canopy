@@ -1,6 +1,8 @@
 #pragma once
 #include "canopy/ui/adapter_popover.h"
 #include "canopy/ui/sparkline_widget.h"
+#include "canopy/ui/modal_dialog.h"
+#include "canopy/ui/window_manager.h"
 #include <gtkmm/applicationwindow.h>
 #include <gtkmm/cssprovider.h>
 #include <gtkmm/togglebutton.h>
@@ -16,6 +18,7 @@ class MainWindow final : public Gtk::ApplicationWindow {
 public:
     explicit MainWindow(std::shared_ptr<CanopySession> session = nullptr);
     ~MainWindow() override;
+    WindowManager& window_manager() noexcept { return window_manager_; }
 
 private:
     void update_theme();
@@ -23,6 +26,8 @@ private:
     void shutdown();
     Glib::RefPtr<Gtk::CssProvider> css_ = Gtk::CssProvider::create();
     std::shared_ptr<CanopySession> session_;
+    WindowManager window_manager_;
+    ModalDialogHost modal_host_;
     Glib::Dispatcher dispatcher_;
     sigc::connection dispatch_, timer_;
     AdapterPopover popover_;

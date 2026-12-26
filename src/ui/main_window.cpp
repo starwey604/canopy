@@ -8,12 +8,13 @@
 #include <gtkmm/icontheme.h>
 #include <gtkmm/settings.h>
 #include <gtkmm/stackswitcher.h>
-#include <gtkmm/stylecontext.h>
+#include <gtkmm/styleprovider.h>
 #include <gtkmm/version.h>
 
 namespace canopy::ui {
 MainWindow::MainWindow(std::shared_ptr<CanopySession> session)
-    : session_(session ? std::move(session) : std::make_shared<CanopySession>()), popover_(*session_) {
+    : session_(session ? std::move(session) : std::make_shared<CanopySession>()),
+      window_manager_(*this, *session_, default_device_ui_registry()), popover_(*session_) {
     set_title("Canopy");
     add_css_class("canopy");
     set_default_size(1240, 780);
@@ -22,7 +23,7 @@ MainWindow::MainWindow(std::shared_ptr<CanopySession> session)
     if (!theme->has_icon("canopy-bus-symbolic"))
         theme->add_resource_path("/org/wispcan/canopy/icons");
     css_->load_from_resource("/org/wispcan/canopy/style.css");
-    Gtk::StyleContext::add_provider_for_display(get_display(), css_,
+    Gtk::StyleProvider::add_provider_for_display(get_display(), css_,
                                                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     auto settings = get_settings();
     auto changed = sigc::mem_fun(*this, &MainWindow::update_theme);
@@ -58,7 +59,7 @@ MainWindow::MainWindow(std::shared_ptr<CanopySession> session)
     });
     popover_.signal_closed().connect([this] { adapter_.set_active(false); });
 
-    devices_ = Gtk::make_managed<DevicesView>(*session_);
+    devices_ = Gtk::make_managed<DevicesView>(*session_, modal_host_, window_manager_);
     bus_ = Gtk::make_managed<BusView>(*session_, [this](const CanFrame& f) {
         pages_.set_visible_child("devices");
         devices_->prefill(f);
@@ -121,7 +122,19 @@ MainWindow::MainWindow(std::shared_ptr<CanopySession> session)
     auto& body = box(0, Gtk::Orientation::VERTICAL);
     body.append(work);
     body.append(footer);
-    set_child(body);
+    modal_host_.set_content(body);
+    modal_host_.attach_to_window(*this);
+    modal_host_.open_changed.connect([this, &modes](bool open) {
+        Gtk::Widget* controls[] = {&adapter_, &modes, &health_};
+        for (auto* control : controls) {
+            control->set_can_target(!open);
+            control->set_can_focus(!open);
+            style(*control, "canopy-bar-dimmed", open);
+        }
+        if (open)
+            adapter_.set_active(false);
+    });
+    set_child(modal_host_);
 
     signal_close_request().connect(
         [this] {
@@ -175,6 +188,7 @@ void MainWindow::refresh() {
     text(counts_, std::format("{} 行  ·  时间流 {} 帧", s.rows.size(), s.trace_size));
     bus_->update(s);
     devices_->update(s);
+    window_manager_.update(s);
     diag_->update(s);
 }
 void MainWindow::shutdown() {
@@ -182,6 +196,8 @@ void MainWindow::shutdown() {
         return;
     dispatch_.disconnect();
     timer_.disconnect();
+    modal_host_.dismiss_immediate();
+    window_manager_.close_all();
     // Join the publisher before releasing the dispatcher, including a gated OTA.
     session_->request_shutdown();
     session_->set_notify_callback({});
@@ -189,7 +205,7 @@ void MainWindow::shutdown() {
 MainWindow::~MainWindow() {
     shutdown();
     popover_.unparent();
-    Gtk::StyleContext::remove_provider_for_display(get_display(), css_);
+    Gtk::StyleProvider::remove_provider_for_display(get_display(), css_);
 }
 void MainWindow::update_theme() {
     auto settings = get_settings();
@@ -205,6 +221,7 @@ void MainWindow::update_theme() {
 #endif
     remove_css_class(dark ? "canopy-light" : "canopy-dark");
     add_css_class(dark ? "canopy-dark" : "canopy-light");
+    window_manager_.set_dark_theme(dark);
 }
 
 } // namespace canopy::ui

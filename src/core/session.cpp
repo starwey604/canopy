@@ -199,9 +199,11 @@ struct CanopySession::Impl {
         s.motors.clear();
         for (auto& [id, d] : drivers) {
             auto state = d->snapshot();
+            auto claims = d->claimed_tx_slots();
             s.devices.push_back({id, std::string(d->family_id()), std::string(d->model()),
                                  std::string(d->name()), d->binding_summary(), d->enabled(), d->faulted(),
-                                 std::string(d->disarmed_reason()), std::string(d->fault_text()), state});
+                                 std::string(d->disarmed_reason()), std::string(d->fault_text()), state,
+                                 d->telemetry_stream(), {claims.begin(), claims.end()}});
             if (d->family_id() == "damiao") {
                 auto& m = *std::static_pointer_cast<const DamiaoState>(state);
                 s.motors.push_back({id, m.name, m.profile, m.tx_id, m.rx_id, m.enabled, m.disarmed_reason,
@@ -879,8 +881,10 @@ struct CanopySession::Impl {
                             : bus_sampled_at;
             if ((native || ext) && (s.capabilities.caps_flags & WISP_CAP_LINK_DIAG))
                 s.channel_started = s.diag.channel_started;
-            for (auto& [id, d] : drivers)
+            for (auto& [id, d] : drivers) {
+                d->configure_bus(cfg.fd);
                 d->on_reconnect();
+            }
             ++safety_epoch;
             s.connected = true;
             s.banner = "已连接";
@@ -1235,6 +1239,13 @@ SessionSnapshot CanopySession::snapshot() const {
     lock.unlock();
     return *view;
 }
+std::shared_ptr<const TelemetryStream> CanopySession::device_telemetry(uint64_t instance_id) const {
+    std::unique_lock lock(impl_->publication);
+    auto view = impl_->published;
+    lock.unlock();
+    auto it = std::ranges::find(view->devices, instance_id, &DeviceInstanceSnapshot::instance_id);
+    return it == view->devices.end() ? nullptr : it->telemetry;
+}
 void CanopySession::set_notify_callback(std::function<void()> cb) {
     auto& p = *impl_;
     std::lock_guard lock(p.owner);
@@ -1308,7 +1319,24 @@ uint64_t CanopySession::bind_device(std::string_view family_id, std::string name
         require(family, "Unknown family");
         auto driver = family->create(std::move(name), config);
         require(driver && driver->family_id() == family_id, "Invalid device driver");
+        driver->configure_bus(p.s.config.fd);
+        if (!p.s.connected && family_id == "damiao")
+            driver->on_disconnect();
+        if (family_id == "damiao") {
+            auto m = std::static_pointer_cast<const DamiaoState>(driver->snapshot());
+            require(damiao_binding_error(p.s.devices, {m->tx_id, m->rx_id}).empty(), "Damiao ID conflict");
+        }
+        for (auto rx : driver->claimed_rx_ids())
+            for (auto& [key, d] : p.drivers)
+                require(!std::ranges::contains(d->claimed_rx_ids(), rx), "RX ID already bound");
         for (auto claim : driver->claimed_tx_slots()) {
+            for (auto& dev : p.s.devices) {
+                if (dev.family_id != "damiao")
+                    continue;
+                auto m = std::static_pointer_cast<const DamiaoState>(dev.state);
+                for (auto pending : m->pending_addresses)
+                    require(!pending.claims(claim.can_id), "TX slot reserved by ID write");
+            }
             require(claim.length && claim.offset + claim.length <= 8, "Invalid TX slot");
             for (auto& [key, d] : p.drivers)
                 for (auto other : d->claimed_tx_slots())
@@ -1339,8 +1367,31 @@ bool CanopySession::set_device_enabled(uint64_t id, bool enabled) {
         [&] { impl_->device_command(id, [&](auto& d, auto& bus) { return d.set_enabled(enabled, bus); }); });
 }
 bool CanopySession::send_device_command(uint64_t id, std::any cmd) {
-    return impl_->command(
-        [&] { impl_->device_command(id, [&](auto& d, auto& bus) { return d.apply_command(cmd, bus); }); });
+    return impl_->command([&] {
+        auto* dm = std::any_cast<DamiaoCommand>(&cmd);
+        if (dm && std::holds_alternative<DamiaoWriteParams>(*dm)) {
+            auto& driver = *impl_->drivers.at(id);
+            require(driver.family_id() == "damiao", "Invalid device");
+            auto m = std::static_pointer_cast<const DamiaoState>(driver.snapshot());
+            DamiaoAddress address{m->tx_id, m->rx_id};
+            for (auto [rid, raw] : std::get<DamiaoWriteParams>(*dm).entries) {
+                if (rid == 7)
+                    address.mst = raw;
+                else if (rid == 8)
+                    address.esc = raw;
+                else
+                    continue;
+                require(damiao_binding_error(impl_->s.devices, address, id).empty(), "Damiao ID conflict");
+            }
+        }
+        if (!impl_->s.connected && dm && std::holds_alternative<DamiaoSwitchMode>(*dm)) {
+            auto& driver = *impl_->drivers.at(id);
+            auto bus = impl_->context();
+            require(driver.family_id() == "damiao" && driver.apply_command(cmd, bus), "Invalid preview");
+            return;
+        }
+        impl_->device_command(id, [&](auto& d, auto& bus) { return d.apply_command(cmd, bus); });
+    });
 }
 uint64_t CanopySession::bind_motor(std::string name, DeviceProfile profile, uint32_t tx, uint32_t rx) {
     return bind_device("damiao", std::move(name), DamiaoBindConfig{std::move(profile), tx, rx});

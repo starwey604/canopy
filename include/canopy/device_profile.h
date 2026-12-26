@@ -14,6 +14,8 @@ struct DeviceProfile {
     std::string manufacturer, model, protocol;
     MotorRanges ranges{}, soft_limits{};
     MotorCommand enable{}, disable{}, set_zero{};
+    bool truncate_mit{}; // V1.3 command quantization; legacy presets round to nearest.
+    static const DeviceProfile& damiao_default();
     void validate() const;
     static DeviceProfile from_json(std::string_view);
     static DeviceProfile from_file(const std::filesystem::path&);

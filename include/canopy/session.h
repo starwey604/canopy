@@ -89,6 +89,7 @@ public:
     void disconnect();
     void request_shutdown();
     SessionSnapshot snapshot() const;
+    std::shared_ptr<const TelemetryStream> device_telemetry(uint64_t instance_id) const;
     const DeviceRegistry& device_registry() const noexcept;
     // Invoked on the owner thread, outside locks. Post to the UI rather than waiting for it.
     void set_notify_callback(std::function<void()>);

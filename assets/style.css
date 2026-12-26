@@ -140,12 +140,12 @@ headerbar.canopy-bar {
   color: var(--muted); font-weight: 600;
 }
 .canopy-modes button:hover { background: var(--surface); }
-.canopy-toolbar button.canopy-estop {
+.canopy button.canopy-estop {
   color: var(--err); background: transparent;
   border-color: var(--err); font-weight: 700;
 }
-.canopy-toolbar button.canopy-estop:hover:not(:disabled),
-.canopy-toolbar button.canopy-estop-armed {
+.canopy button.canopy-estop:hover:not(:disabled),
+.canopy button.canopy-estop-armed {
   background: #C31843; color: #FFFFFF; border-color: #C31843;
 }
 .canopy-toolbar { padding: 8px 13px; border-bottom: 1px solid var(--line); }
@@ -225,3 +225,157 @@ scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
 .canopy .canopy-slot button:not(:disabled) { color: var(--accent-ink); }
 .canopy .canopy-metrics { padding: 8px 10px; }
 .canopy-disclosure:not(:checked) image { -gtk-icon-transform: rotate(-90deg); }
+
+.canopy-waveform { background: var(--surface); border-left: 1px solid var(--line); }
+.canopy-waveform-toolbar { padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.canopy-waveform-legend { padding: 6px 10px; border-top: 1px solid var(--line); background: var(--paper); }
+.canopy-waveform-pill { padding: 2px 8px; font-size: 12px; border-radius: 4px; }
+.canopy-waveform-pill:not(:checked) { opacity: 0.48; }
+.canopy-waveform-toolbar .canopy-modes button { min-width: 28px; padding: 2px 6px; }
+
+/* HeaderBar dimming while modal overlay is open */
+.canopy-bar .canopy-bar-dimmed {
+  opacity: 0.45;
+}
+
+/* Shadcn-style Modal Overlay */
+.canopy-light .canopy-modal-scrim {
+  background: rgba(15, 20, 26, 0.44);
+}
+.canopy-dark .canopy-modal-scrim {
+  background: rgba(6, 9, 13, 0.62);
+}
+.canopy .canopy-modal-dialog {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.28), 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+.canopy .canopy-modal-header {
+  padding: 14px 18px 12px 18px;
+}
+.canopy .canopy-modal-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+.canopy .canopy-modal-body {
+  padding: 16px 18px 18px 18px;
+}
+.canopy button.canopy-modal-close {
+  border-color: transparent;
+  background: transparent;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 2px 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.canopy button.canopy-modal-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* Step 1 Brand Catalog */
+.canopy .canopy-catalog-search > image:first-child { margin-right: 8px; }
+.canopy button.canopy-brand-tile {
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  padding: 10px;
+  min-width: 136px;
+  min-height: 164px;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.canopy button.canopy-brand-tile.canopy-brand-active:hover {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+.canopy button.canopy-brand-tile.canopy-brand-soon,
+.canopy button.canopy-brand-tile.canopy-brand-soon:disabled {
+  background: var(--paper);
+  border-color: var(--line);
+  opacity: 0.62;
+}
+.canopy .canopy-brand-media {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  min-height: 76px;
+}
+.canopy .canopy-brand-monogram {
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: 1px;
+  color: var(--accent-ink);
+}
+.canopy .canopy-brand-name {
+  font-size: 13px;
+  font-weight: 700;
+}
+.canopy .canopy-brand-proto {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--muted);
+}
+
+/* Full-Width Single-Row Motor Control Bar */
+.canopy .canopy-motor-bar {
+  padding: 12px 16px;
+}
+.canopy .canopy-id-chip {
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.canopy .canopy-metrics-strip {
+  background: var(--paper);
+  border-radius: 5px;
+  padding: 5px 10px;
+}
+.canopy .canopy-param-row {
+  padding-top: 4px;
+}
+
+/* Detail Split Window */
+.canopy .canopy-detail-sidebar {
+  background: var(--paper);
+}
+.canopy .canopy-detail-section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 12px 14px;
+}
+
+.canopy .canopy-brand-grid, .canopy .canopy-brand-grid > flowboxchild {
+  padding: 0;
+  background: transparent;
+}
+.canopy .canopy-brand-tile:disabled label { opacity: 1; }
+.canopy .canopy-brand-tile .canopy-pill-ok { color: var(--ok); }
+.canopy .canopy-brand-tile .canopy-brand-monogram { color: var(--accent-ink); }
+
+/* Damiao parameter editor */
+.canopy .canopy-dm-panel button { padding: 4px 6px; min-width: 16px; }
+.canopy .canopy-dm-panel expander.canopy-surface { padding: 10px; border-radius: 7px; }
+.canopy .canopy-dm-panel expander > title { font-weight: 600; }
+.canopy .canopy-dm-row { border-left: 3px solid transparent; padding: 2px 4px; }
+.canopy .canopy-dm-row.canopy-param-dirty {
+  background: var(--warn-bg);
+  border-left-color: var(--warn);
+}
+
+.canopy .canopy-banner-err {
+  padding: 6px 10px;
+  border-radius: 5px;
+  color: var(--err);
+  background: var(--err-bg);
+}
+.canopy .canopy-dji spinbutton.canopy-dirty { border-color: var(--accent); }
+.canopy .canopy-dji checkbutton.canopy-dirty label { color: var(--accent-ink); }
+.canopy .canopy-dji expander > title { font-weight: 600; padding: 5px 0; }

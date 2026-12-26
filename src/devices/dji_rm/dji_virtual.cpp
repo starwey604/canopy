@@ -7,6 +7,7 @@ struct Motor {
     DjiBindConfig config;
     DjiSpec spec;
     TxSlotClaim slot;
+    dji::Mechanics mech{dji::mechanics(config, spec)};
     int command{};
     uint8_t fault{};
     double age{}, angle{}, speed{}, current{}, temperature{26};
@@ -16,9 +17,9 @@ struct Motor {
         double amps = 0;
         if (driven) {
             if (dji::voltage(config)) {
-                double volts = std::clamp(command / 25000., -1., 1.) * 24;
-                double rpm = speed * 60 / dji::turn;
-                amps = std::clamp((volts - rpm / 13.33) / 1.8, -3., 3.);
+                double volts = std::clamp(double(command) / dji::voltage_raw, -1., 1.) * spec.v_bus_nominal;
+                double emf = spec.ke_rotor * speed * mech.gear;
+                amps = std::clamp((volts - emf) / spec.r_phase, -spec.amps, spec.amps);
             } else
                 amps = std::clamp(double(command) / spec.raw_current, -1., 1.) * spec.amps;
         }
@@ -26,15 +27,15 @@ struct Motor {
         // Output-referred inertia and damping; encoder and tachometer are on the rotor.
         bool gm = config.model == DjiModel::GM6020;
         double inertia = gm ? .008 : .012, damping = gm ? .0008 : .015;
-        speed += dt * (spec.kt * current - damping * speed) / inertia;
-        angle = std::remainder(angle + dt * speed * spec.gear, dji::turn);
+        speed += dt * (mech.kt * current - damping * speed) / inertia;
+        angle = std::remainder(angle + dt * speed * mech.gear, dji::turn);
         temperature += dt * (.04 * current * current - .04 * (temperature - 26));
     }
     CanFrame feedback() const {
         CanFrame f{.id = dji_rx_id(config), .dlc = 8};
         auto put = [&](int offset, int n) { std::ranges::copy(dji::bytes(n), f.data.begin() + offset); };
         put(0, std::lround(angle / dji::turn * 8192) & 8191);
-        put(2, std::clamp(std::lround(speed * spec.gear * 60 / dji::turn), -32768L, 32767L));
+        put(2, std::clamp(std::lround(speed * mech.gear * 60 / dji::turn), -32768L, 32767L));
         put(4, std::lround(current / spec.amps * spec.raw_current));
         f.data[6] = config.model == DjiModel::C610_M2006 ? 0 : uint8_t(std::clamp(temperature, 0., 255.));
         f.data[7] = fault;

@@ -223,7 +223,7 @@ BusView::BusView(CanopySession& session, std::function<void(const CanFrame&)> bi
     };
     action("send", "发送到发送区", [this] { tx_->compose(context_frame_, false); });
     action("schedule", "创建周期任务", [this] { tx_->compose(context_frame_, true); });
-    action("bind", "绑定为达妙电机", [this, bind] { bind(context_frame_); });
+    action("bind", "绑定为设备…", [this, bind] { bind(context_frame_); });
     table_.insert_action_group("frame", actions);
     menu_.set_menu_model(menu);
     menu_.set_parent(table_);

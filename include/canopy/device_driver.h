@@ -1,5 +1,6 @@
 #pragma once
 #include "canopy/can_types.h"
+#include "canopy/telemetry.h"
 #include <any>
 #include <functional>
 #include <memory>
@@ -67,6 +68,8 @@ struct DeviceInstanceSnapshot {
     bool enabled{}, faulted{};
     std::string disarmed_reason, fault_text;
     std::shared_ptr<const void> state;
+    std::shared_ptr<const TelemetryStream> telemetry;
+    std::vector<TxSlotClaim> claimed_tx_slots;
 };
 
 // All callbacks are serialized on the session worker. RX and tick should
@@ -79,6 +82,8 @@ public:
     virtual std::string_view name() const noexcept = 0;
     virtual std::string binding_summary() const = 0;
     virtual std::span<const TxSlotClaim> claimed_tx_slots() const noexcept = 0;
+    // Exclusive feedback identifiers, for families that cannot demultiplex a shared RX ID.
+    virtual std::span<const uint32_t> claimed_rx_ids() const noexcept { return {}; }
     virtual bool enabled() const noexcept = 0;
     virtual bool faulted() const noexcept = 0;
     virtual std::string_view disarmed_reason() const noexcept = 0;
@@ -94,8 +99,10 @@ public:
     // Clear armed state and stage safe outputs even if already idle when forced.
     virtual void disarm(std::string_view reason, bool force_emit_safe, TxBusContext&) = 0;
     virtual void on_disconnect() = 0;
+    virtual void configure_bus(bool /*fd*/) {}
     virtual void on_reconnect() {}
     virtual bool apply_command(const std::any&, TxBusContext&) = 0;
+    virtual std::shared_ptr<const TelemetryStream> telemetry_stream() const noexcept { return nullptr; }
     virtual std::shared_ptr<const void> snapshot() const = 0;
 };
 

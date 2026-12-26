@@ -161,7 +161,11 @@ int main() try {
     wait([&] { return contains(slot, "已配置"); });
     CHECK(!snap().slots[0].active);
     click(slot, "启动");
+    // Reveal the new row: the open scheduler can leave it outside the virtualized viewport.
+    click(widget<Gtk::ToggleButton>(bus, "tx-disclosure"));
     wait([&] { return contains(view, "MCU Slot 0") && snap().slots[0].tx_ok > 0; });
+    click(widget<Gtk::ToggleButton>(bus, "tx-disclosure"));
+    gtk_test_widget_wait_for_draw(GTK_WIDGET(view.gobj()));
     CHECK(!stop.get_mapped() && !stop.has_css_class("canopy-estop-armed"));
     wait([&] { return snap().sparkline.back().rx_fps > 0; });
     screenshot(window, "bus_light.png");
@@ -169,16 +173,20 @@ int main() try {
     screenshot(window, "bus_dark.png");
 
     menu_action(view, "frame.bind");
-    auto& form = widget<Gtk::Popover>(devices);
-    popup_ready(form);
+    auto& form = widget<ModalDialogHost>(window);
+    wait([&] { return form.is_open(); });
+    CHECK(form.depth() == 1 && dynamic_cast<DeviceBindForm*>(form.current_content()));
     CHECK(widget<Gtk::Entry>(form, "motor-tx").get_text() == "0x01");
     CHECK(widget<Gtk::Entry>(form, "motor-rx").get_text() == "0x11");
     CHECK(snap().motors.empty());
-    form.popdown();
-    popup_closed(form);
+    form.dismiss();
+    wait([&] { return !form.is_open(); });
     wait([&] { return contains(devices, "被动发现 7 个候选"); });
-    click(devices, "绑定 DM4310 #1 (0x01/0x11)");
-    wait([&] { return contains(devices, "未使能"); });
+    click(devices, "绑定 达妙 #1 (0x01/0x11)");
+    wait([&] {
+        return contains(devices, "未使能") && contains(devices, "FW 7018.03") &&
+               button(devices, "使能").is_sensitive();
+    });
     CHECK(contains(stop, "电机急停 (全部失能)") && !stop.has_css_class("canopy-estop-armed"));
     CHECK(widget<Gtk::Image>(stop).get_icon_name() == "canopy-estop-symbolic");
     CHECK(snap().motors.size() == 1 && !snap().motors[0].enabled);
@@ -190,15 +198,21 @@ int main() try {
     CHECK(scale.get_width() > 100);
     auto* target = scale.get_parent()->pick(scale.get_width() / 2., scale.get_height() / 2.);
     CHECK(target && (target == &scale || target->is_ancestor(scale)));
+    scale.set_value(30.);
+    CHECK(snap().motors[0].target.p_des == 12.5);
     scale.set_value(2.0);
-    CHECK(snap().motors[0].target.p_des == 1.);
+    CHECK(snap().motors[0].target.p_des == 2.);
     scale.set_value(.65);
     wait([&] {
         auto motor = snap().motors[0];
         return motor.telemetry && motor.telemetry->pos > .25 && motor.target.kp == 10;
     });
     click(devices, "一键绑定全部");
-    wait([&] { return snap().motors.size() == 3 && contains(devices, "电机 #3"); });
+    wait([&] {
+        return snap().motors.size() == 3 &&
+               find<DeviceCardBase>(devices, [](auto& c) { return contains(c, "达妙 #3"); }) &&
+               find<DeviceCardBase>(devices, [](auto& c) { return contains(c, "M3508"); });
+    });
     CHECK(snap().motors[0].enabled && stop.has_css_class("canopy-estop-armed"));
     CHECK(!find<Gtk::Label>(devices, [](auto& l) {
         return l.get_mapped() && l.has_css_class("canopy-banner-warn");
@@ -206,7 +220,7 @@ int main() try {
     CHECK(!snap().motors[1].enabled && !snap().motors[2].enabled);
     auto* dji = find<DeviceCardBase>(devices, [](auto& card) { return contains(card, "M3508"); });
     CHECK(dji && snap().devices.size() == 5);
-    widget<Gtk::DropDown>(*dji).set_selected(1);
+    click(*dji, "速度");
     click(*dji, "使能");
     wait([&] {
         for (auto& dev : snap().devices)
@@ -285,7 +299,9 @@ int main() try {
     click(scheduler, "配置 (SET)");
     wait([&] { return button(slot, "启动").is_sensitive(); });
     click(slot, "启动");
-    wait([&] { return snap().slots[0].tx_ok > 0 && contains(view, "Host TX"); });
+    wait([&] {
+        return snap().slots[0].tx_ok > 0 && contains(view, "Host TX") && button(bus, "全部停止").is_sensitive();
+    });
     click(bus, "全部停止");
     wait([&] { return !snap().slots[0].active; });
     click(slot, "清空");

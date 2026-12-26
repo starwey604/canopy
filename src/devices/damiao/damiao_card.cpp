@@ -1,204 +1,351 @@
-#include "canopy/ui/device_ui.h"
+#include "damiao_ui.h"
 #include "canopy/ui/dual_track_slider.h"
-#include "../../ui/widgets.h"
-#include <gtkmm/togglebutton.h>
-#include <gtkmm/scrolledwindow.h>
-#include <gtkmm/dropdown.h>
-
+#include "canopy/ui/mode_segmented_bar.h"
+#include <gtkmm/stack.h>
 namespace canopy::ui {
 namespace {
-std::string default_name(uint32_t id) {
-    return std::format("电机 #{}", id);
-}
-} // namespace
+using Mode = DamiaoControlMode;
 class DamiaoMotorCard final : public DeviceCardBase {
     CanopySession& session_;
     uint64_t id_;
-    Gtk::Label state_, reason_;
+    Gtk::Label state_, reason_, fw_, sync_, binding_, metrics_, amps_;
     Gtk::ToggleButton enable_{"使能"};
-    Gtk::Button zero_{"设零"}, remove_{"×"};
-    std::array<Gtk::Label, 4> values_;
-    DualTrackSlider slider_;
-    Gtk::SpinButton kp_, kd_, vel_, torque_;
-    bool armed_{};
-    void send(double value) {
-        if (armed_)
-            session_.send_device_command(id_,
-                                         DamiaoCommand{MotorTarget{value, vel_.get_value(), kp_.get_value(),
-                                                                   kd_.get_value(), torque_.get_value()}});
+    Gtk::Button zero_{"设零"}, clear_{"清错"}, remove_{"×"};
+    ModeSegmentedBar modes_{"MIT", "位置速度", "速度", "力位混控"};
+    DualTrackSlider slider_{SliderConfig{}};
+    Gtk::Stack params_;
+    Gtk::SpinButton kp_, kd_, vel_, torque_, pv_, speed_, limit_, current_;
+    Mode mode_{Mode::Mit};
+    uint64_t epoch_{};
+    bool armed_{}, updating_{}, online_{};
+    double target_{};
+    void command(DamiaoCommand c) { session_.send_device_command(id_, std::move(c)); }
+    void send(double x) {
+        if (!armed_ || updating_)
+            return;
+        target_ = x;
+        switch (mode_) {
+        case Mode::Mit:
+            command(MotorTarget{x, vel_.get_value(), kp_.get_value(), kd_.get_value(), torque_.get_value()});
+            break;
+        case Mode::PosVel:
+            command(DamiaoPosVelTarget{x, pv_.get_value()});
+            break;
+        case Mode::Vel:
+            command(DamiaoVelTarget{x});
+            break;
+        case Mode::ForcePos:
+            command(DamiaoForcePosTarget{x, limit_.get_value(), current_.get_value() / 100});
+            break;
+        }
+    }
+    void controls(const DamiaoState& m) {
+        updating_ = true;
+        mode_ = m.mode;
+        auto& r = m.profile.soft_limits;
+        int i = int(mode_) - 1;
+        modes_.set_active_index(i);
+        constexpr const char* pages[] = {"mit", "pos_vel", "vel", "force_pos"};
+        params_.set_visible_child(pages[i]);
+        params_.set_sensitive(armed_);
+        auto sync = [](Gtk::SpinButton& b, double v, double lo, double hi) {
+            if (editing(b))
+                return;
+            b.set_range(lo, hi);
+            if (b.get_value() != v)
+                b.set_value(v);
+        };
+        auto t = m.telemetry;
+        SliderConfig cfg{r.p_min, r.p_max, .01, .5, 3, "rad", "目标位置"};
+        switch (mode_) {
+        case Mode::Mit:
+            cfg.step = .001;
+            cfg.page_step = .1;
+            cfg.caption = "MIT 位置 · 软限位";
+            target_ = m.target.p_des;
+            sync(kp_, m.target.kp, r.kp_min, r.kp_max);
+            sync(kd_, m.target.kd, r.kd_min, r.kd_max);
+            sync(vel_, m.target.v_des, r.v_min, r.v_max);
+            sync(torque_, m.target.t_ff, r.t_min, r.t_max);
+            break;
+        case Mode::PosVel:
+            target_ = m.pos_vel_target.p_des;
+            sync(pv_, m.pos_vel_target.v_des, 0, r.v_max);
+            break;
+        case Mode::Vel:
+            cfg = {r.v_min, r.v_max, .05, 1, 2, "rad/s", "目标速度"};
+            target_ = m.vel_target.v_des;
+            sync(speed_, target_, r.v_min, r.v_max);
+            break;
+        case Mode::ForcePos:
+            cfg.caption = "目标位置 (PVT)";
+            target_ = m.force_pos_target.p_des;
+            sync(limit_, m.force_pos_target.v_lim, 0, 100);
+            sync(current_, m.force_pos_target.i_lim_pu * 100, 0, 100);
+            text(amps_, m.has_param(59)
+                            ? std::format("≈ {:.2f} A", m.param_float(59) * m.force_pos_target.i_lim_pu)
+                            : "");
+            break;
+        }
+        slider_.configure(cfg);
+        slider_.update(target_, t ? std::optional(mode_ == Mode::Vel ? t->vel : t->pos) : std::nullopt,
+                       armed_);
+        updating_ = false;
     }
 
 public:
     DamiaoMotorCard(CanopySession& session, const DeviceInstanceSnapshot& dev)
-        : DeviceCardBase(Gtk::Orientation::VERTICAL, 7), session_(session), id_(dev.instance_id),
-          slider_(std::static_pointer_cast<const DamiaoState>(dev.state)->profile.soft_limits) {
-        auto& m = *std::static_pointer_cast<const DamiaoState>(dev.state);
-        add_css_class("canopy-surface");
-        add_css_class("canopy-card");
-        set_size_request(340, -1);
+        : DeviceCardBase(Gtk::Orientation::VERTICAL, 7), session_(session), id_(dev.instance_id) {
+        for (auto c : {"canopy-surface", "canopy-card", "canopy-motor-bar"})
+            add_css_class(c);
         auto& header = box();
         header.append(icon("motor", 20));
-        auto& title = label(m.name, "canopy-heading");
-        title.set_tooltip_text(m.name);
+        auto& title = label(dev.name, "canopy-heading");
+        title.set_tooltip_text(dev.name);
         expand(title);
         header.append(title);
-        header.append(label(m.profile.model, "canopy-pill-wisp"));
+        fw_.add_css_class("canopy-pill-wisp");
+        sync_.add_css_class("canopy-pill-warn");
+        binding_.add_css_class("canopy-id-chip");
+        binding_.add_css_class("canopy-mono");
+        reason_.add_css_class("canopy-banner-warn");
+        expand(reason_);
+        header.append(fw_);
+        header.append(sync_);
+        header.append(binding_);
         header.append(state_);
+        header.append(reason_);
         header.append(enable_);
         header.append(zero_);
+        header.append(clear_);
+        auto& detail = *Gtk::make_managed<Gtk::Button>("详情");
+        detail.set_name("motor-detail");
+        detail.signal_clicked().connect([this] { detail_requested.emit(); });
+        header.append(detail);
         header.append(remove_);
         remove_.set_tooltip_text("移除电机");
         append(header);
-        auto& info = box();
-        info.set_size_request(-1, 31);
-        info.append(label(std::format("TX 0x{:02X}  ·  RX 0x{:02X}", m.tx_id, m.rx_id), "canopy-mono"));
-        reason_.add_css_class("canopy-banner-warn");
-        expand(reason_);
-        info.append(reason_);
-        append(info);
-        auto& metrics = box(4);
-        metrics.add_css_class("canopy-metrics");
-        metrics.set_homogeneous(true);
-        const char* names[] = {"位置", "速度", "力矩", "温度"};
-        for (unsigned i = 0; i < 4; ++i) {
-            auto& column = box(3, Gtk::Orientation::VERTICAL);
-            column.append(label(names[i], "canopy-muted"));
-            values_[i].set_xalign(0);
-            values_[i].add_css_class("canopy-mono");
-            column.append(values_[i]);
-            metrics.append(column);
-        }
-        append(metrics);
+        auto& row = box();
+        row.append(modes_);
+        expand(metrics_);
+        metrics_.set_xalign(1);
+        metrics_.add_css_class("canopy-metrics-strip");
+        metrics_.add_css_class("canopy-mono");
+        row.append(metrics_);
+        append(row);
         append(slider_);
-        auto& params = box();
-        params.set_homogeneous(true);
-        auto param = [&](Gtk::SpinButton& spin, const char* title, double min, double max, double step,
-                         int digits, double val) {
-            auto& column = box(4, Gtk::Orientation::VERTICAL);
-            column.append(label(title, "canopy-muted"));
-            numeric(spin, min, max, step, digits, std::clamp(val, min, max));
-            spin.set_width_chars(5);
-            spin.signal_value_changed().connect([this] {
-                if (armed_) {
-                    auto s = session_.snapshot();
-                    auto it = std::ranges::find(s.devices, id_, &DeviceInstanceSnapshot::instance_id);
-                    if (it != s.devices.end() && it->enabled)
-                        send(std::static_pointer_cast<const DamiaoState>(it->state)->target.p_des);
-                }
-            });
-            column.append(spin);
-            params.append(column);
+        auto page = [&](const char* key) -> Gtk::Box& {
+            auto& b = box(12);
+            params_.add(b, key);
+            return b;
         };
-        auto& r = m.profile.soft_limits;
-        param(kp_, "Kp", r.kp_min, r.kp_max, 1, 1, 10);
-        param(kd_, "Kd", r.kd_min, r.kd_max, .05, 2, .5);
-        param(vel_, "Vel · rad/s", r.v_min, r.v_max, .1, 2, 0);
-        param(torque_, "Torque · N·m", r.t_min, r.t_max, .05, 2, 0);
-        append(params);
-        slider_.changed.connect([this](double p) { send(p); });
-        // Only a click may arm. Updating the toggle from a snapshot must never transmit.
+        auto spin = [this](Gtk::Box& row, Gtk::SpinButton& b, const char* title, double lo, double hi,
+                           double step, int digits) {
+            auto& group = box(5);
+            group.set_hexpand(true);
+            group.append(label(title, "canopy-muted"));
+            numeric(b, lo, hi, step, digits, 0);
+            b.set_width_chars(5);
+            b.signal_value_changed().connect([this, &b] { send(&b == &speed_ ? b.get_value() : target_); });
+            group.append(b);
+            row.append(group);
+        };
+        auto& mit = page("mit");
+        spin(mit, kp_, "Kp", 0, 500, 1, 1);
+        spin(mit, kd_, "Kd", 0, 5, .05, 2);
+        spin(mit, vel_, "前馈速度 · rad/s", -30, 30, .1, 2);
+        spin(mit, torque_, "前馈力矩 · N·m", -10, 10, .05, 2);
+        spin(page("pos_vel"), pv_, "最大速度限幅 · rad/s", 0, 30, .5, 2);
+        auto& vel = page("vel");
+        spin(vel, speed_, "目标速度微调 · rad/s", -30, 30, .1, 2);
+        auto& stop = *Gtk::make_managed<Gtk::Button>("急停归零 (v=0)");
+        stop.signal_clicked().connect([this] { send(0); });
+        vel.append(stop);
+        auto& fp = page("force_pos");
+        spin(fp, limit_, "速度限幅 · rad/s", 0, 100, .5, 2);
+        spin(fp, current_, "电流限幅 · %FS", 0, 100, 1, 1);
+        fp.append(amps_);
+        params_.set_name("damiao-mode-params");
+        params_.add_css_class("canopy-param-row");
+        append(params_);
+        modes_.selected.connect([this](int idx) {
+            command(DamiaoSwitchMode{Mode(idx + 1)});
+            modes_.set_active_index(int(mode_) - 1);
+        });
+        slider_.changed.connect([this](double x) { send(x); });
         enable_.signal_clicked().connect([this] { session_.set_device_enabled(id_, enable_.get_active()); });
-        zero_.signal_clicked().connect(
-            [this] { session_.send_device_command(id_, DamiaoCommand{DamiaoSetZero{}}); });
+        zero_.signal_clicked().connect([this] { command(DamiaoSetZero{}); });
+        clear_.signal_clicked().connect([this] { command(DamiaoClearError{}); });
         remove_.signal_clicked().connect([this] { session_.unbind_device(id_); });
     }
     void update(const SessionSnapshot& s, const DeviceInstanceSnapshot& dev) override {
         auto& m = *std::static_pointer_cast<const DamiaoState>(dev.state);
-        auto t = m.telemetry;
-        bool fault = dev.faulted;
+        bool ready = can_send(s);
+        bool starting = ready && (!online_ || epoch_ != m.connection_epoch) && !m.param_op.active &&
+                        m.sync_state == DamiaoSyncState::Unsynced;
+        if (starting)
+            command(DamiaoSyncEssentials{});
+        epoch_ = m.connection_epoch;
+        online_ = ready;
+        armed_ = ready && m.enabled && !dev.faulted;
+        text(fw_, firmware(m));
+        text(binding_, dev.binding_summary);
+        sync_.set_visible(m.sync_state != DamiaoSyncState::Synced);
+        text(sync_, m.sync_state == DamiaoSyncState::Syncing           ? "同步中"
+                    : m.sync_state == DamiaoSyncState::TimeoutFallback ? "未同步 · 默认映射"
+                                                                       : "未同步");
         bool online = s.connected && s.channel_started;
-        text(state_, !online ? "离线" : fault ? "故障" : m.enabled ? "已使能" : "未使能");
-        pill(state_, !online ? "idle" : fault ? "err" : m.enabled ? "ok" : "idle");
-        const char* action = m.enabled ? "失能" : "使能";
+        text(state_, !online ? "离线" : dev.faulted ? "故障" : m.enabled ? "已使能" : "未使能");
+        pill(state_, !online ? "idle" : dev.faulted ? "err" : m.enabled ? "ok" : "idle");
+        enable_.set_active(m.enabled);
+        auto action = m.enabled ? "失能" : "使能";
         if (enable_.get_label() != action)
             enable_.set_label(action);
-        enable_.set_active(m.enabled);
         style(enable_, "canopy-primary", !m.enabled);
-        enable_.set_sensitive(m.enabled || (can_send(s) && !fault));
-        zero_.set_sensitive(can_send(s) && !fault);
-        remove_.set_sensitive(!upgrading(s) && !m.enabled);
-        reason_.set_visible(!m.disarmed_reason.empty());
-        text(reason_, m.disarmed_reason);
-        text(values_[0], t ? std::format("{:+.3f} rad", t->pos) : "—");
-        text(values_[1], t ? std::format("{:+.2f} rad/s", t->vel) : "—");
-        text(values_[2], t ? std::format("{:+.2f} N·m", t->torque) : "—");
-        text(values_[3], t ? std::format("{} / {} °C", t->t_mos, t->t_rotor) : "—");
-        bool was_armed = armed_;
-        armed_ = m.enabled && can_send(s) && !fault;
-        if (was_armed && !armed_) {
-            vel_.set_value(0);
-            torque_.set_value(0);
-        }
-        for (auto* spin : {&kp_, &kd_, &vel_, &torque_})
-            spin->set_sensitive(armed_);
-        slider_.update(m.target.p_des, t ? std::optional(t->pos) : std::nullopt, armed_);
+        enable_.set_sensitive(
+            m.enabled || (ready && !dev.faulted && !m.mode_uncertain && !starting && !m.param_op.active));
+        zero_.set_sensitive(ready && !dev.faulted && !m.mode_uncertain && !m.param_op.active);
+        clear_.set_visible(dev.faulted);
+        clear_.set_sensitive(ready);
+        remove_.set_sensitive(!upgrading(s) && !m.enabled && !m.param_op.active);
+        modes_.set_sensitive((ready || !s.connected) && !starting && !m.param_op.active);
+        auto reason = m.disarmed_reason;
+        if (reason.empty() && m.sync_state != DamiaoSyncState::TimeoutFallback)
+            reason = m.param_op.last_error;
+        if (reason.empty() && !m.control_period_us && m.has_param(9) && m.params[9].raw)
+            reason = "通讯超时已启用，但未配置周期发送";
+        if (m.mode_uncertain)
+            reason = "模式未确认，请在详情中重新读取";
+        reason_.set_visible(!reason.empty());
+        text(reason_, reason);
+        reason_.set_tooltip_text(reason);
+        auto t = m.telemetry;
+        auto line =
+            t ? std::format("位置 {:+.3f} rad · 速度 {:+.2f} rad/s · 力矩 {:+.2f} N·m · 温度 {}/{} °C",
+                            t->pos, t->vel, t->torque, t->t_mos, t->t_rotor)
+              : "等待反馈";
+        text(metrics_, line);
+        metrics_.set_tooltip_text(line);
+        controls(m);
     }
 };
 class DamiaoForm final : public DeviceBindForm {
+    CanopySession& session_;
     Gtk::Entry name_, tx_, rx_;
-    Gtk::Label error_;
-    Gtk::DropDown model_{std::vector<Glib::ustring>{"DM4310", "DM4340", "DM4340P"}};
+    Gtk::Label preview_, error_;
+    Gtk::Button ok_{"确认添加"};
+    bool custom_{}, syncing_{};
+    void validate() {
+        auto x = motor_id(tx_.get_text().raw()), y = motor_id(rx_.get_text().raw());
+        if (x && !custom_) {
+            syncing_ = true;
+            name_.set_text(std::format("达妙 #{}", *x));
+            syncing_ = false;
+        }
+        auto err = x && y ? damiao_binding_error(session_.snapshot().devices, {*x, *y})
+                          : "请输入十进制或 0x 开头的十六进制 ID";
+        text(preview_, x && y && *x <= 0x4fe && *y <= 0x7fe
+                           ? std::format("MIT 0x{:03X} · Pos-Vel 0x{:03X} · Vel 0x{:03X}\nPVT 0x{:03X} · RX "
+                                         "0x{:03X} · Param 0x7FF",
+                                         *x, *x + 256, *x + 512, *x + 768, *y)
+                           : "");
+        error_.set_visible(!err.empty());
+        text(error_, err);
+        ok_.set_sensitive(err.empty());
+    }
 
 public:
     DamiaoForm(CanopySession& session, std::function<void()> close)
-        : DeviceBindForm(Gtk::Orientation::VERTICAL, 9) {
-        auto& form = *this;
-        form.set_margin(10);
-        auto field = [&](const char* title, Gtk::Widget& input) {
+        : DeviceBindForm(Gtk::Orientation::VERTICAL, 10), session_(session) {
+        set_margin(10);
+        auto field = [&](const char* title, Gtk::Entry& input) {
             auto& row = box();
             auto& l = label(title);
-            l.set_size_request(110, -1);
+            l.set_size_request(144, -1);
             row.append(l);
             input.set_hexpand(true);
             row.append(input);
-            form.append(row);
+            append(row);
         };
-        field("名称", name_);
-        field("设备配置", model_);
         tx_.set_name("motor-tx");
         rx_.set_name("motor-rx");
-        field("TX ID", tx_);
-        field("RX / Master ID", rx_);
-        name_.set_text(default_name(1));
+        name_.set_name("motor-name");
+        field("CAN ID (ESC_ID)", tx_);
+        field("Master ID (MST_ID)", rx_);
+        field("名称 (可选)", name_);
         tx_.set_text("0x01");
-        rx_.set_text("0x11");
-        auto& ok = *Gtk::make_managed<Gtk::Button>("确认绑定");
-        ok.add_css_class("canopy-primary");
+        rx_.set_text("0x00");
+        preview_.add_css_class("canopy-mono");
+        preview_.add_css_class("canopy-metrics-strip");
         error_.add_css_class("canopy-banner-warn");
-        form.append(error_);
-        form.append(ok);
-        ok.signal_clicked().connect([this, &session, close = std::move(close)] {
-            auto tx = parse_id(tx_.get_text().raw()), rx = parse_id(rx_.get_text().raw());
-            const DeviceProfile* presets[] = {&DeviceProfile::dm4310(), &DeviceProfile::dm4340(),
-                                              &DeviceProfile::dm4340p()};
-            auto i = model_.get_selected();
-            if (tx && rx && i < std::size(presets) &&
-                session.bind_device("damiao", name_.get_text(), DamiaoBindConfig{*presets[i], *tx, *rx}))
-                close();
-            else {
-                error_.set_text("请检查名称、标准帧 ID 或重复绑定");
-                error_.show();
-            }
+        error_.set_wrap(true);
+        ok_.add_css_class("canopy-primary");
+        append(preview_);
+        append(error_);
+        append(ok_);
+        tx_.signal_changed().connect([this] { validate(); });
+        rx_.signal_changed().connect([this] { validate(); });
+        name_.signal_changed().connect([this] {
+            if (!syncing_)
+                custom_ = true;
         });
-        error_.hide();
-        signal_map().connect([this] { error_.hide(); });
+        validate();
+        ok_.signal_clicked().connect([this, close = std::move(close)] {
+            validate();
+            if (!ok_.get_sensitive())
+                return;
+            auto x = *motor_id(tx_.get_text().raw()), y = *motor_id(rx_.get_text().raw());
+            auto name = name_.get_text().raw();
+            if (name.empty())
+                name = std::format("达妙 #{}", x);
+            auto id = session_.bind_device("damiao", name,
+                                           DamiaoBindConfig{DeviceProfile::damiao_default(), x, y, 1000});
+            if (!id) {
+                error_.set_text("无法绑定，请检查 ID 或名称");
+                error_.show();
+                return;
+            }
+            if (can_send(session_.snapshot()))
+                session_.send_device_command(id, DamiaoCommand{DamiaoSyncEssentials{}});
+            close();
+        });
+    }
+    void focus_initial() override {
+        tx_.grab_focus();
+        tx_.select_region(0, -1);
     }
     bool prefill(const CanFrame& f) override {
-        bool feedback = looks_like_damiao_feedback(f);
-        bool received = f.source == FrameSource::Rx;
-        auto tx = feedback ? (f.data[0] & 15u) : received && f.id > 0x10 ? f.id - 0x10 : f.id;
-        auto rx = received ? f.id : tx + 0x10;
-        name_.set_text(default_name(tx));
-        tx_.set_text(std::format("0x{:02X}", tx));
-        rx_.set_text(std::format("0x{:02X}", rx));
+        bool rx = f.source == FrameSource::Rx;
+        auto esc = looks_like_damiao_feedback(f) ? f.data[0] & 15u
+                   : rx                          ? (f.id > 16 && f.id <= 31 ? f.id - 16 : 1)
+                                                 : f.id & 255;
+        custom_ = false;
+        tx_.set_text(std::format("0x{:02X}", esc));
+        rx_.set_text(std::format("0x{:02X}", rx ? f.id : 0));
+        validate();
         return true;
     }
 };
+} // namespace
 class DamiaoUi final : public IDeviceUiPlugin {
 public:
     std::string_view family_id() const noexcept override { return "damiao"; }
+    DeviceBrandMeta brand_meta() const override {
+        return {"damiao",
+                "达妙 Damiao",
+                "MIT · 位置速度 · 速度 · 力位混控",
+                "CAN / CAN FD",
+                "/org/wispcan/canopy/brands/damiao.png",
+                "canopy-motor-symbolic",
+                "DM",
+                true};
+    }
     DeviceBindForm* create_bind_form(CanopySession& s, std::function<void()> close) const override {
         return Gtk::make_managed<DamiaoForm>(s, std::move(close));
+    }
+    DeviceDetailPanelBase* create_detail_panel(CanopySession& s,
+                                               const DeviceInstanceSnapshot& dev) const override {
+        return make_damiao_detail(s, dev);
     }
     DeviceCardBase* create_card(CanopySession& s, const DeviceInstanceSnapshot& dev) const override {
         return Gtk::make_managed<DamiaoMotorCard>(s, dev);
