@@ -48,15 +48,23 @@ void protocol() {
         CHECK(s.current == (m == C610_M2006 ? -5 : m == C620_M3508 ? -10 : -1.5));
         CHECK(s.temperature == (m == C610_M2006 ? 0 : 41));
         CHECK(std::abs(s.velocity + 2 * turn / dji_spec(m).gear) < 1e-8);
+        double limit = voltage ? 25000 : m == C610_M2006 ? 10 : m == C620_M3508 ? 20 : 3;
+        CHECK(s.mech.soft_output_limit == limit && s.full_tuning.vel.output_limit == limit);
+        CHECK(s.full_tuning.pos.output_limit == dji_spec(m).no_load_rad_s);
+        CHECK(std::abs(s.mit_config.torque_limit - dji_spec(m).peak_torque) < 1e-9);
         CHECK(d->set_enabled(true, tx) && d->desired_tick_us() == 1000);
         CHECK(d->apply_command(DjiCommand{DjiTarget{-100000}}, tx));
         d->tick(.001, tx);
         CHECK(tx.flush());
         CHECK(sent.id == slot.can_id && sent.dlc == 8 &&
-              word(sent, slot.offset) == (voltage           ? -8000
-                                          : m == C610_M2006 ? -3000
-                                          : m == C620_M3508 ? -3277
-                                                            : -8192));
+              word(sent, slot.offset) == (voltage ? -25000 : m == C610_M2006 ? -10000 : -16384));
+        auto tuning = s.full_tuning;
+        tuning.soft_output_limit = voltage ? 8000 : m == GM6020 ? 1.5 : 4;
+        CHECK(d->apply_command(DjiCommand{tuning}, tx));
+        d->tick(.001, tx);
+        CHECK(tx.flush());
+        CHECK(word(sent, slot.offset) ==
+              (voltage ? -8000 : m == C610_M2006 ? -4000 : m == C620_M3508 ? -3277 : -8192));
         CHECK(!family->decode_frame_detail(sent).empty() && !family->decode_frame_detail(f).empty());
         f.extended = true;
         CHECK(!d->on_rx_frame(f, summary));
@@ -75,6 +83,99 @@ void protocol() {
         for (auto& c : out)
             CHECK(c.ambiguous == overlap && family->matches_candidate(*d, c));
     }
+}
+void switch_drive() {
+    auto family = make_dji_rm_family();
+    CanFrame sent;
+    TxBusContext tx([&](auto frames) {
+        CHECK(frames.size() == 1);
+        sent = frames.front();
+        return true;
+    });
+    for (auto model : {C610_M2006, C620_M3508}) {
+        auto d = family->create("geared", DjiBindConfig{model, 1});
+        CHECK(!d->apply_command(DjiCommand{Voltage}, tx));
+        CHECK(!d->apply_command(DjiCommand{Current}, tx));
+    }
+    auto d = family->create("gimbal", DjiBindConfig{GM6020, 1});
+    auto send = [&](DjiCommand cmd) { return d->apply_command(cmd, tx); };
+    for (auto drive : {Current, Voltage}) {
+        bool volt = drive == Voltage;
+        auto old_id = volt ? 0x1ffu : 0x1feu;
+        CHECK(d->set_enabled(true, tx));
+        CHECK(send(volt ? DjiDirectUnit::Volts : DjiDirectUnit::TorqueNm));
+        CHECK(send(DjiTarget{.5}));
+        CHECK(send(drive) && !send(DjiDriveMode(2)) && d->enabled());
+        d->tick(.001, tx);
+        CHECK(tx.flush() && sent.id == old_id && word(sent, 0) != 0);
+        CHECK(send(volt ? Current : Voltage));
+        CHECK(!d->enabled() && tx.has_shared_frame(old_id));
+        CHECK(tx.flush() && sent.id == old_id && !word(sent, 0));
+        CHECK(d->claimed_tx_slots().front().can_id == (volt ? 0x1feu : 0x1ffu));
+        auto s = state(*d);
+        CHECK(s.config.drive != drive && !s.target && s.direct_unit == DjiDirectUnit::Native);
+        CHECK(s.mech.soft_output_limit == (volt ? 3. : 25000.));
+        CHECK(s.full_tuning.vel.output_limit == s.mech.soft_output_limit);
+        CHECK(s.full_tuning.vel.kp == (volt ? .10 : 300));
+        CHECK(s.full_tuning.vel.ki == (volt ? .15 : 450));
+        CHECK(s.full_tuning.vel.kd == 0);
+    }
+}
+void switch_conflicts() {
+    CanopySession session(std::make_shared<VirtualUsbTransport>());
+    auto gm = session.bind_device("dji_rm", "gimbal", DjiBindConfig{GM6020, 1});
+    auto drive = [&](DjiDriveMode mode) { return session.send_device_command(gm, DjiCommand{mode}); };
+    CHECK(gm && drive(Voltage) && drive(Current));
+    auto dm = session.bind_motor("conflict", DeviceProfile::damiao_default(), 0x1ff, 0x11);
+    CHECK(dm && !drive(Voltage) && !session.send_device_command(dm, DjiCommand{Voltage}));
+    CHECK(session.connect("virtual://wispcan-fd") && session.set_device_enabled(gm, true));
+    CHECK(!drive(Voltage));
+    auto dev = session.snapshot().devices.front();
+    CHECK(dev.enabled && dev.claimed_tx_slots.front().can_id == 0x1fe);
+    CHECK(session.unbind_device(dm));
+    // No virtual ESC at this address: the write stays pending until timeout.
+    dm = session.bind_motor("pending", DeviceProfile::damiao_default(), 0x42, 0x11);
+    CHECK(dm && session.send_device_command(dm, DamiaoCommand{DamiaoWriteParams{{{8, 0x1ff}}}}));
+    CHECK(!drive(Voltage) && session.snapshot().devices.front().enabled);
+    CHECK(session.unbind_device(dm));
+    CHECK(drive(Voltage));
+    dev = session.snapshot().devices.front();
+    CHECK(!dev.enabled && dev.claimed_tx_slots.front().can_id == 0x1ff);
+}
+void no_response() {
+    auto d = make_dji_rm_family()->create("silent", DjiBindConfig{GM6020, 1});
+    CanFrame f{.id = 0x205, .dlc = 8};
+    std::string summary;
+    TxBusContext tx([](auto) { return true; });
+    auto run = [&](int ms) {
+        auto before = thread_new_calls();
+        for (int i = 0; i < ms; ++i) {
+            CHECK(d->on_rx_frame(f, summary));
+            d->tick(.001, tx);
+            CHECK(tx.flush());
+        }
+        CHECK(thread_new_calls() == before);
+        return state(*d).current_no_response;
+    };
+    auto arm = [&] {
+        CHECK(d->set_enabled(true, tx) && !state(*d).current_no_response);
+        CHECK(d->apply_command(DjiCommand{DjiTarget{-.5}}, tx));
+    };
+    arm();
+    CHECK(!run(499) && run(1));
+    CHECK(d->set_enabled(false, tx) && tx.flush() && state(*d).current_no_response);
+    arm();
+    CHECK(run(500));
+    put(f, 4, 550); // ~0.101 A
+    CHECK(!run(1));
+    put(f, 4, 0);
+    CHECK(run(500));
+    CHECK(d->apply_command(DjiCommand{Voltage}, tx) && tx.flush() && !state(*d).current_no_response);
+    CHECK(d->apply_command(DjiCommand{Current}, tx));
+    arm();
+    CHECK(run(500));
+    d->on_disconnect();
+    CHECK(!state(*d).current_no_response);
 }
 void encoder_and_pid() {
     auto family = make_dji_rm_family();
@@ -194,11 +295,12 @@ void impedance() {
             put(f, 2, 133);
             read();
             send(DjiMitTarget{0, 0, 0, 0, .741});
-            CHECK(step() == 8000);
-            auto m = s.mech;
-            m.soft_output_limit = 25000;
-            send(m);
             CHECK(step() == std::lround((1.8 + .71636 * 133 * turn / 60) / 24 * 25000));
+            auto m = s.mech;
+            m.soft_output_limit = 8000;
+            send(m);
+            CHECK(step() == 8000);
+            send(s.mech);
             auto cfg = s.mit_config;
             cfg.r_phase = 2;
             cfg.ke_rotor = .5;
@@ -294,7 +396,9 @@ void custom_tuning() {
     CHECK(d->on_rx_frame(f, summary));
     d->tick(.002, tx);
     CHECK(tx.flush() && std::abs(state(*d).command - turn / 8) < 1e-8);
-    CHECK(send(DjiResetDefaults{}) && state(*d).full_tuning.vel.output_limit == 4);
+    CHECK(send(DjiResetDefaults{}));
+    auto defaults = state(*d).full_tuning;
+    CHECK(defaults.vel.output_limit == 20 && defaults.pos.output_limit == 49.1);
     CHECK(send(DjiControlMode::Direct) && tx.flush());
     CHECK(send(DjiDirectUnit::TorqueNm) && send(DjiTarget{.5}));
     d->tick(.002, tx);
@@ -370,6 +474,19 @@ void sharing() {
     for (auto& f : session.trace_since(cursor, session.snapshot()))
         if (f.source == FrameSource::HostTx && f.id == 0x1ff && !word(f, 0))
             CHECK(word(f, 2) == -3000);
+    // Switching b must flush zero on 0x1FF without zeroing a's slot.
+    run(a, 4);
+    eventually([&] { return merged(3277); });
+    cursor = session.snapshot().trace_sequence;
+    CHECK(session.send_device_command(b, DjiCommand{Current}));
+    eventually([&] {
+        for (auto& f : session.trace_since(cursor, session.snapshot()))
+            if (f.source == FrameSource::HostTx && f.id == 0x1ff && !word(f, 2)) {
+                CHECK(word(f, 0) == 3277);
+                return true;
+            }
+        return false;
+    });
 }
 void voltage() {
     VirtualCanBus bus(1000);
@@ -505,6 +622,9 @@ void live() {
 } // namespace
 int main() try {
     protocol();
+    switch_drive();
+    switch_conflicts();
+    no_response();
     encoder_and_pid();
     impedance();
     arm_before_feedback();

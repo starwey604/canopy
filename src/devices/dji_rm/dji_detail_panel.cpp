@@ -1,5 +1,6 @@
 #include "dji_ui.h"
 #include "wire.h"
+#include "canopy/ui/mode_segmented_bar.h"
 #include "../../ui/widgets.h"
 #include <gtkmm/checkbutton.h>
 #include <gtkmm/dropdown.h>
@@ -58,8 +59,12 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
     bool syncing_{}, ready_{};
     Section mech_, pid_, mit_;
     Field gear_, kt_, lo_, hi_, limit_, amps_, torque_, watchdog_;
-    Gtk::CheckButton custom_{"手动覆盖 Kt"}, soft_{"启用软位置限位"};
+    Gtk::CheckButton custom_{"手动覆盖 Kt"}, soft_{"启用软位置限位 (未勾选仅作默认滑条范围)"};
     Gtk::Label derived_, invalid_, peak_;
+    Gtk::Label *mode_summary_{}, *bus_summary_{}, *limit_caption_{}, *amps_caption_{},
+        *torque_caption_{}, *vel_output_caption_{};
+    ModeSegmentedBar* drive_bar_{};
+    Gtk::Box* no_response_box_{};
     Loop pos_, vel_;
     Gtk::Button reset_{"恢复默认参数"}, zero_{"设零"}, enable_{"使能"};
     Field kp_, kd_, tau_, r_, ke_, bus_;
@@ -75,8 +80,8 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         body.append(label(title, "canopy-heading"));
         append(body);
     }
-    void field(Section& group, Field& f, const std::string& name, const char* caption, double low,
-               double high, double step, int digits, Gtk::Box* parent = nullptr) {
+    Gtk::Label* field(Section& group, Field& f, const std::string& name, const char* caption, double low,
+                      double high, double step, int digits, Gtk::Box* parent = nullptr) {
         auto& row = box(5);
         auto& l = label(caption, "canopy-muted");
         l.set_hexpand(true);
@@ -89,6 +94,7 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         group.fields.push_back(&f);
         row.append(f);
         (parent ? *parent : group.body).append(row);
+        return &l;
     }
     void apply(Section& section, DjiCommand cmd) {
         section.reload = session_.send_device_command(id_, std::move(cmd));
@@ -103,8 +109,6 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         syncing_ = true;
         bool manual = custom_.get_active(), soft = soft_.get_active();
         kt_.set_sensitive(manual);
-        lo_.set_sensitive(soft);
-        hi_.set_sensitive(soft);
         double automatic = dji::automatic_kt(spec_, gear_.get_value());
         if (!manual)
             kt_.set_value(automatic);
@@ -120,19 +124,54 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         mit_.refresh(false, ready_);
         syncing_ = false;
     }
+    void switch_drive(DjiDriveMode drive) {
+        bool ok = session_.send_device_command(id_, DjiCommand{drive});
+        text(feedback_, ok ? "" : drive_error);
+        feedback_.set_visible(!ok);
+        if (!ok)
+            drive_bar_->set_active_index(int(s_.config.drive));
+    }
+    void sync_drive() {
+        bool volt = voltage();
+        auto slot = dji_slot(s_.config);
+        text(*mode_summary_, std::format("{} · {}环 · ESC #{}", spec_.name, volt ? "电压" : "电流",
+                                         s_.config.id));
+        text(*bus_summary_,
+             std::format("TX 0x{:03X} [{}] DATA[{}..{}] · RX 0x{:03X}\n{} Hz · 额定 {:.2f} N·m · 峰值 {:.3f} N·m",
+                         slot.can_id, slot.offset / 2, slot.offset, slot.offset + 1, dji_rx_id(s_.config),
+                         1000000 / s_.config.control_period_us, spec_.rated_torque, spec_.peak_torque));
+        text(*limit_caption_, volt ? "电压限幅 · raw" : "安全输出 · A");
+        text(*amps_caption_, volt ? "MIT 限流 · A" : "电流上限 · A");
+        text(*torque_caption_, volt ? "MIT 力矩上限 · N·m" : "力矩上限 · N·m");
+        text(*vel_output_caption_, volt ? "输出限幅 · raw" : "输出限幅 · A");
+        for (auto* output : {&limit_, &vel_.output})
+            numeric(*output, 0, max_output(), volt ? 50 : .05, volt ? 0 : 2, s_.mech.soft_output_limit);
+        if (drive_bar_) {
+            drive_bar_->set_active_index(int(s_.config.drive));
+            for (auto* f : {&r_, &ke_, &bus_})
+                f->get_parent()->set_visible(volt);
+        }
+    }
     void mechanics() {
         auto& body = mech_.body;
         section(body, "电机与机械配置");
-        auto slot = dji_slot(s_.config);
-        body.append(
-            label(std::format("{} · {}环 · ESC #{}", spec_.name, voltage() ? "电压" : "电流", s_.config.id),
-                  "canopy-section"));
-        body.append(label(
-            std::format(
-                "TX 0x{:03X} [{}] DATA[{}..{}] · RX 0x{:03X}\n{} Hz · 额定 {:.2f} N·m · 峰值 {:.3f} N·m",
-                slot.can_id, slot.offset / 2, slot.offset, slot.offset + 1, dji_rx_id(s_.config),
-                1000000 / s_.config.control_period_us, spec_.rated_torque, spec_.peak_torque),
-            "canopy-small"));
+        mode_summary_ = &label("", "canopy-section");
+        bus_summary_ = &label("", "canopy-small");
+        body.append(*mode_summary_);
+        body.append(*bus_summary_);
+        if (s_.config.model == GM6020) {
+            drive_bar_ = Gtk::make_managed<ModeSegmentedBar>(
+                std::initializer_list<std::string_view>{"电流环", "电压环"});
+            for (auto mode : {DjiDriveMode::Current, DjiDriveMode::Voltage}) {
+                auto cfg = s_.config;
+                cfg.drive = mode;
+                auto name = dji::voltage(cfg) ? "电压环" : "电流环";
+                drive_bar_->set_item_label(int(mode), std::format("{} (0x{:03X})", name, dji_slot(cfg).can_id));
+            }
+            drive_bar_->set_tooltip_text("切换前自动失能，并恢复对应驱动模式的默认 PID 和输出限幅");
+            drive_bar_->selected.connect([this](int i) { switch_drive(DjiDriveMode(i)); });
+            body.append(*drive_bar_);
+        }
         field(mech_, gear_, "dji-gear", "减速比", .01, 500, .5, 4);
         auto& factory = *Gtk::make_managed<Gtk::Button>("出厂");
         factory.signal_clicked().connect([this] { gear_.set_value(spec_.gear); });
@@ -143,16 +182,14 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         derived_.set_xalign(0);
         body.append(derived_);
         body.append(soft_);
-        field(mech_, lo_, "dji-min", "下限 · rad", -1e5, 1e5, .1, 3);
-        field(mech_, hi_, "dji-max", "上限 · rad", -1e5, 1e5, .1, 3);
+        field(mech_, lo_, "dji-min", "下限 · rad", -1e6, 1e6, .1, 3);
+        field(mech_, hi_, "dji-max", "上限 · rad", -1e6, 1e6, .1, 3);
         invalid_.set_text("下限必须小于上限");
         invalid_.add_css_class("canopy-banner-err");
         body.append(invalid_);
-        field(mech_, limit_, "dji-limit", voltage() ? "电压限幅 · raw" : "安全输出 · A", 0, max_output(),
-              voltage() ? 50 : .05, voltage() ? 0 : 2);
-        field(mech_, amps_, "dji-amps", voltage() ? "MIT 限流 · A" : "电流上限 · A", 0, spec_.amps, .05, 3);
-        field(mech_, torque_, "dji-torque", voltage() ? "MIT 力矩上限 · N·m" : "力矩上限 · N·m", 0, 10000,
-              .01, 3);
+        limit_caption_ = field(mech_, limit_, "dji-limit", "", 0, spec_.amps, .05, 2);
+        amps_caption_ = field(mech_, amps_, "dji-amps", "", 0, spec_.amps, .05, 3);
+        torque_caption_ = field(mech_, torque_, "dji-torque", "", 0, 1e5, .01, 3);
         field(mech_, watchdog_, "dji-watchdog", "看门狗 · ms (0 关闭)", 0, 60000, 10, 0);
         custom_.signal_toggled().connect([this] { validate(); });
         soft_.signal_toggled().connect([this] { validate(); });
@@ -175,12 +212,10 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         field(pid_, loop.ki, prefix + "ki", "Ki", 0, 1e6, .01, 4, &b);
         field(pid_, loop.kd, prefix + "kd", "Kd", 0, 1e6, .0001, 5, &b);
         field(pid_, loop.integral, prefix + "integral", "积分限幅", 0, 1e6, .1, 3, &b);
-        field(pid_, loop.output, prefix + "output",
-              position    ? "最大转速 · rad/s"
-              : voltage() ? "输出限幅 · raw"
-                          : "输出限幅 · A",
-              0, position ? 1000 : max_output(), !position && voltage() ? 50 : .05,
-              !position && voltage() ? 0 : 2, &b);
+        if (position)
+            field(pid_, loop.output, prefix + "output", "最大转速 · rad/s", 0, 1e6, .05, 2, &b);
+        else
+            vel_output_caption_ = field(pid_, loop.output, prefix + "output", "", 0, spec_.amps, .05, 2, &b);
         field(pid_, loop.alpha, prefix + "alpha", "微分滤波 α", .005, 1, .005, 4, &b);
     }
     void tuning() {
@@ -201,11 +236,11 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         section(mit_.body, "MIT 力位混控配置");
         field(mit_, kp_, "dji-kp-max", "Kp 上限 · N·m/rad", 0, 1e5, .1, 2);
         field(mit_, kd_, "dji-kd-max", "Kd 上限 · N·m·s/rad", 0, 1e5, .01, 3);
-        field(mit_, tau_, "dji-mit-limit", "MIT 力矩限幅 · N·m", 0, 10000, .01, 3);
+        field(mit_, tau_, "dji-mit-limit", "MIT 力矩限幅 · N·m", 0, 1e5, .01, 3);
         peak_.set_xalign(0);
         peak_.add_css_class("canopy-muted");
         mit_.body.append(peak_);
-        if (voltage()) {
+        if (s_.config.model == GM6020) {
             field(mit_, r_, "dji-r", "相电阻 R · Ω", .001, 1000, .01, 4);
             field(mit_, ke_, "dji-ke", "Ke · V/(rad/s)", 0, 1000, .001, 5);
             field(mit_, bus_, "dji-bus", "母线电压 · V", .01, 1000, .1, 2);
@@ -295,6 +330,9 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
     }
     void sync_fields(const DjiState& state) {
         syncing_ = true;
+        bool drive_changed = state.config.drive != s_.config.drive;
+        if (drive_changed)
+            mech_.reload = pid_.reload = mit_.reload = true;
         auto& m = state.mech;
         bool force = mech_.reload;
         if (force || custom_.get_active() == s_.mech.custom_kt_enabled)
@@ -302,6 +340,10 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         if (force || soft_.get_active() == s_.mech.soft_pos_limit_active)
             soft_.set_active(m.soft_pos_limit_active);
         s_ = state;
+        if (drive_changed) {
+            feedback_.hide();
+            sync_drive();
+        }
         gear_.sync(m.gear_ratio, force);
         kt_.sync(m.kt_effective, force);
         lo_.sync(m.pos_limit_min, force);
@@ -316,7 +358,7 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         kp_.sync(c.kp_max, mit_.reload);
         kd_.sync(c.kd_max, mit_.reload);
         tau_.sync(c.torque_limit, mit_.reload);
-        if (voltage()) {
+        if (s_.config.model == GM6020) {
             r_.sync(c.r_phase, mit_.reload);
             ke_.sync(c.ke_rotor, mit_.reload);
             bus_.sync(c.v_bus, mit_.reload);
@@ -336,15 +378,28 @@ public:
         feedback_.add_css_class("canopy-banner-err");
         feedback_.hide();
         append(feedback_);
+        if (s_.config.model == GM6020) {
+            no_response_box_ = &make_no_response_banner([this] { switch_drive(DjiDriveMode::Voltage); });
+            append(*no_response_box_);
+        }
         mechanics();
         tuning();
         diagnostics();
+        syncing_ = true;
+        sync_drive();
+        syncing_ = false;
     }
+    bool supports_offline_edits() const override { return drive_bar_ != nullptr; }
     void update(const SessionSnapshot& snap, const DeviceInstanceSnapshot& dev) override {
         ready_ = can_send(snap);
         sync_fields(*std::static_pointer_cast<const DjiState>(dev.state));
         auto& s = s_;
         auto m = s.config.model;
+        if (drive_bar_) {
+            drive_bar_->set_sensitive(ready_ || !snap.connected);
+            no_response_box_->set_visible(!voltage() && s.current_no_response);
+            no_response_box_->set_sensitive(ready_);
+        }
         text(peak_, std::format("当前减速比下理论峰值 {:.3f} N·m", spec_.amps * s.mech.kt_effective));
         reset_.set_sensitive(ready_);
         zero_.set_sensitive(ready_ && s.measured && !dev.faulted);

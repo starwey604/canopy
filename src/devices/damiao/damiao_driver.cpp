@@ -1,6 +1,7 @@
 #include "canopy/devices/damiao.h"
 #include <algorithm>
 #include <format>
+#include <limits>
 namespace canopy {
 std::string damiao_binding_error(std::span<const DeviceInstanceSnapshot> devices, DamiaoAddress address,
                                  uint64_t skip) {
@@ -89,17 +90,18 @@ class DamiaoDriver final : public IDeviceDriver {
         }
     }
     void clamp_targets() {
-        auto& r = s_.profile.soft_limits;
+        // Only MIT encodes position and velocity against PMAX and VMAX.
+        constexpr double max_float = std::numeric_limits<float>::max();
         s_.target = codec_.clamp(s_.target);
         auto& pv = s_.pos_vel_target;
-        pv.p_des = std::clamp(pv.p_des, r.p_min, r.p_max);
-        pv.v_des = std::min(std::abs(pv.v_des), r.v_max);
+        pv.p_des = std::clamp(pv.p_des, -max_float, max_float);
+        pv.v_des = std::clamp(std::abs(pv.v_des), 0., max_float);
         auto& fp = s_.force_pos_target;
-        fp.p_des = std::clamp(fp.p_des, r.p_min, r.p_max);
+        fp.p_des = std::clamp(fp.p_des, -max_float, max_float);
         fp.v_lim = std::clamp(fp.v_lim, 0., 100.);
         fp.i_lim_pu = std::clamp(fp.i_lim_pu, 0., 1.);
         auto& v = s_.vel_target.v_des;
-        v = std::clamp(v, r.v_min, r.v_max);
+        v = std::clamp(v, -max_float, max_float);
     }
     void prime(double pos) {
         s_.target.p_des = s_.pos_vel_target.p_des = s_.force_pos_target.p_des = pos;

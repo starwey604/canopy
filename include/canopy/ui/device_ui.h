@@ -43,6 +43,7 @@ class DeviceDetailPanelBase : public Gtk::Box {
 public:
     using Gtk::Box::Box;
     virtual void update(const SessionSnapshot&, const DeviceInstanceSnapshot&) = 0;
+    virtual bool supports_offline_edits() const { return false; }
     // Called right before the Detail window closes (e.g. cancel pending register read-all).
     virtual void on_window_closing() {}
 };

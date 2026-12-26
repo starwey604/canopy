@@ -6,8 +6,27 @@
 #include <gtkmm/checkbutton.h>
 #include <gtkmm/dropdown.h>
 #include <gtkmm/stack.h>
+#include <gtkmm/stringlist.h>
 
 namespace canopy::ui {
+Gtk::Box& make_no_response_banner(std::function<void()> switch_to_voltage) {
+    auto& row = box();
+    row.add_css_class("canopy-banner-warn");
+    auto& hint = label("GM6020 未响应 0x1FE/0x2FE 电流指令：请确认固件 ≥ 1.0.11.2 且已在 RoboMaster Assistant "
+                       "开启电流环，或切换至电压环。");
+    hint.set_wrap(true);
+    hint.set_wrap_mode(Pango::WrapMode::WORD_CHAR);
+    hint.set_hexpand(true);
+    row.append(hint);
+    auto& action = *Gtk::make_managed<Gtk::Button>("切换至电压环");
+    action.set_valign(Gtk::Align::CENTER);
+    action.set_tooltip_text("点击切换至电压环 (0x1FF/0x2FF)，切换前自动失能");
+    action.signal_clicked().connect(std::move(switch_to_voltage));
+    row.append(action);
+    row.hide();
+    return row;
+}
+
 namespace {
 using enum DjiModel;
 using enum DjiControlMode;
@@ -78,15 +97,19 @@ class DjiBindForm final : public DeviceBindForm {
             if (prefilled_ == rx && rx >= 0x205 && rx <= 0x208)
                 msg = std::format("0x{:03X} 可能为 GM6020 #{} 或 C610/C620 #{}，请确认型号。\n", rx,
                                   rx - 0x204, rx - 0x200);
-            if (gm && !dji::voltage(c))
-                msg += "电流环需要固件 ≥ 1.0.11.2，请在 RoboMaster Assistant 中启用电流控制。";
+            if (gm)
+                msg += dji::voltage(c)
+                           ? "电压环 (0x1FF/0x2FF) 适配出厂默认或未开启电流环的 GM6020；若已开启电流环请"
+                             "切回电流环（否则电机橙灯常亮）。"
+                           : "GM6020 出厂默认为电压环 (0x1FF/0x2FF)。电流环 (0x1FE/0x2FE) 需要固件 ≥ "
+                             "1.0.11.2 且在 RoboMaster Assistant 中开启电流环开关；绑定后也可随时切换。";
             if (dji::voltage(c) && slot.can_id == 0x1ff)
                 for (auto& dev : snap.devices)
                     if (dev.family_id == "dji_rm" &&
                         std::static_pointer_cast<const DjiState>(dev.state)->config.model != GM6020 &&
                         std::ranges::any_of(dev.claimed_tx_slots,
                                             [](auto& claim) { return claim.can_id == 0x1ff; })) {
-                        msg += "0x1FF 与 C610/C620 共享发送帧，已自动合成各槽位。";
+                        msg += "\n0x1FF 与 C610/C620 共享发送帧，已自动合成各槽位。";
                         break;
                     }
         }
@@ -200,50 +223,64 @@ struct Track {
 };
 Track track(const DjiState& s) {
     auto& m = s.mech;
-    if (s.mode == Position || s.mode == Mit)
-        return {{m.pos_limit_min, m.pos_limit_max, .01, .1, 3, "rad",
-                 s.mode == Mit ? "MIT 位置目标" : "位置目标"},
-                s.mode == Mit ? s.mit_target.p_ref : s.target,
-                s.position};
+    if (s.mode == Position || s.mode == Mit) {
+        SliderConfig cfg{m.pos_limit_min, m.pos_limit_max, .01, .1, 3, "rad",
+                         s.mode == Mit ? "MIT 位置目标" : "位置目标"};
+        if (m.soft_pos_limit_active) {
+            cfg.hard_min = cfg.min;
+            cfg.hard_max = cfg.max;
+        }
+        return {cfg, s.mode == Mit ? s.mit_target.p_ref : s.target, s.position};
+    }
     if (s.mode == Velocity) {
-        double v = std::max(5., s.full_tuning.pos.output_limit);
+        auto spec = dji_spec(s.config.model);
+        double v = std::round(spec.no_load_rad_s * spec.gear / m.gear_ratio * 10.) / 10.;
         return {{-v, v, .1, 1, 2, "rad/s", "目标转速"}, s.target, s.velocity};
     }
-    double lim = m.soft_output_limit;
+    auto direct = [&](SliderConfig cfg, double actual) {
+        cfg.hard_min = cfg.min;
+        cfg.hard_max = cfg.max;
+        return Track{std::move(cfg), s.target, actual};
+    };
     if (dji::voltage(s.config)) {
+        double lim = m.soft_output_limit;
         auto& cfg = s.mit_config;
         double v = s.current * cfg.r_phase + cfg.ke_rotor * s.rotor_velocity;
         if (s.direct_unit == DjiDirectUnit::Volts) {
             lim *= cfg.v_bus / dji::voltage_raw;
-            return {{-lim, lim, .1, 1, 2, "V", "电压限幅 (实测为估算)"}, s.target, v};
+            return direct({-lim, lim, .1, 1, 2, "V", "电压限幅 (实测为估算)"}, v);
         }
-        return {{-lim, lim, 50, 500, 0, "raw", "电压原码 (实测为估算)"},
-                s.target,
-                std::round(v / cfg.v_bus * dji::voltage_raw)};
+        return direct({-lim, lim, 50, 500, 0, "raw", "电压原码 (实测为估算)"},
+                      std::round(v / cfg.v_bus * dji::voltage_raw));
     }
-    lim = dji::amp_limit(s);
+    double lim = dji::amp_limit(s);
     if (s.direct_unit == DjiDirectUnit::TorqueNm) {
         lim *= m.kt_effective;
-        return {{-lim, lim, .02, .2, 3, "N·m", "力矩限幅"}, s.target, s.torque};
+        return direct({-lim, lim, .02, .2, 3, "N·m", "力矩限幅"}, s.torque);
     }
-    return {{-lim, lim, .05, .5, 2, "A", "安全限流"}, s.target, s.current};
+    return direct({-lim, lim, .05, .5, 2, "A", "安全限流"}, s.current);
 }
 
 class DjiMotorCard final : public DeviceCardBase {
     CanopySession& session_;
     uint64_t id_;
     DjiState state_;
-    Gtk::Label status_, reason_, metrics_, command_, advisory_;
+    Gtk::Label binding_, status_, reason_, metrics_, command_, advisory_;
+    Gtk::Button drive_switch_;
+    Gtk::Box* no_response_box_{};
+    bool switch_failed_{};
     Gtk::ToggleButton enable_{"使能"};
     Gtk::Button zero_{"设零"}, remove_{"×"};
     ModeSegmentedBar mode_{"电流", "速度", "位置", "MIT"};
     DualTrackSlider slider_{SliderConfig{}};
+    std::array<std::optional<std::pair<double, double>>, 4> custom_bounds_;
     Gtk::Stack pages_;
     Gtk::DropDown units_;
     bool syncing_{};
     struct Page {
         Gtk::SpinButton target;
         Gtk::Label unit;
+        Gtk::Label* limit_caption{};
         Gtk::Button clear{"归零"};
         std::array<Gtk::SpinButton, 5> fields;
     };
@@ -256,6 +293,22 @@ class DjiMotorCard final : public DeviceCardBase {
         if (!syncing_)
             session_.send_device_command(id_, std::move(cmd));
     }
+    void switch_drive(DjiDriveMode drive) {
+        switch_failed_ = !session_.send_device_command(id_, DjiCommand{drive});
+    }
+    void sync_drive() {
+        bool volt = dji::voltage(state_.config);
+        mode_.set_item_label(0, volt ? "电压" : "电流");
+        units_.set_model(Gtk::StringList::create({volt ? "raw" : "A", volt ? "V" : "N·m"}));
+        for (auto mode : {Direct, Velocity, Position})
+            text(*page_[int(mode)].limit_caption, volt ? "电压限幅 · raw" : "安全限流 · A");
+        if (state_.config.model == GM6020) {
+            drive_switch_.set_label(volt ? "电压环" : "电流环");
+            drive_switch_.set_tooltip_text(volt ? "点击切换至电流环 (0x1FE/0x2FE)，切换前自动失能"
+                                                : "点击切换至电压环 (0x1FF/0x2FF)，切换前自动失能");
+            mode_.set_item_tooltip(3, volt ? advisory_.get_text() : "");
+        }
+    }
     void edit(DjiControlMode mode, int index) {
         if (syncing_ || mode != state_.mode)
             return;
@@ -266,7 +319,7 @@ class DjiMotorCard final : public DeviceCardBase {
         if (dev == snap.devices.end())
             return;
         auto& current = *std::static_pointer_cast<const DjiState>(dev->state);
-        if (current.mode != mode)
+        if (current.mode != mode || current.config.drive != state_.config.drive)
             return;
         double value = page_[int(mode)].fields[index].get_value();
         if (mode == Mit) {
@@ -321,23 +374,29 @@ class DjiMotorCard final : public DeviceCardBase {
             }
         }
         int i = 0;
-        for (auto title : labels) {
+        auto field = [&](Gtk::Label& caption) {
             auto& f = p.fields[i];
-            add(label(title), f);
+            add(caption, f);
             f.signal_value_changed().connect([this, mode, i] { edit(mode, i); });
             ++i;
+        };
+        for (auto title : labels)
+            field(label(title));
+        if (mode != Mit) {
+            p.limit_caption = &label("");
+            field(*p.limit_caption);
         }
         if (mode == Direct)
             add(label("目标单位"), units_);
     }
-    void parameters(const Track& tr, bool ready, bool active) {
+    void parameters(const Track& tr, bool ready, bool active, bool force) {
         auto& s = state_;
         auto& p = page_[int(s.mode)];
         pages_.set_visible_child(names[int(s.mode)]);
-        auto set = [](Gtk::SpinButton& f, double value, double lo, double hi, double step, int digits,
-                      bool sensitive) {
+        auto set = [force](Gtk::SpinButton& f, double value, double lo, double hi, double step, int digits,
+                           bool sensitive) {
             f.set_sensitive(sensitive);
-            if (sensitive && editing(f))
+            if (!force && sensitive && editing(f))
                 return;
             f.set_width_chars(6);
             f.set_max_width_chars(8);
@@ -346,7 +405,7 @@ class DjiMotorCard final : public DeviceCardBase {
         if (s.mode != Mit) {
             auto& c = tr.cfg;
             text(p.unit, "目标 · " + c.unit);
-            set(p.target, tr.target, c.min, c.max, c.step, c.precision, active && c.min < c.max);
+            set(p.target, tr.target, c.hard_min, c.hard_max, c.step, c.precision, active && c.min < c.max);
             p.clear.set_sensitive(active);
         }
         auto& f = p.fields;
@@ -357,9 +416,9 @@ class DjiMotorCard final : public DeviceCardBase {
             auto& cfg = s.mit_config;
             set(f[0], m.kp, 0, cfg.kp_max, .1, 2, active);
             set(f[1], m.kd, 0, cfg.kd_max, .01, 3, active);
-            set(f[2], m.v_ref, -100, 100, .1, 2, active);
+            set(f[2], m.v_ref, -1e6, 1e6, .1, 2, active);
             set(f[3], m.t_ff, -cfg.torque_limit, cfg.torque_limit, .01, 3, active);
-            set(f[4], cfg.torque_limit, 0, 10000, .01, 3, ready);
+            set(f[4], cfg.torque_limit, 0, 1e5, .01, 3, ready);
             return;
         }
         if (s.mode == Direct) {
@@ -371,7 +430,7 @@ class DjiMotorCard final : public DeviceCardBase {
             set(f[2], t.vel.kd, 0, 1e6, .0001, 5, ready);
         } else {
             set(f[0], t.pos.kp, 0, 1e6, .1, 3, ready);
-            set(f[1], t.pos.output_limit, 0, 1000, .1, 2, ready);
+            set(f[1], t.pos.output_limit, 0, 1e6, .1, 2, ready);
             set(f[2], t.vel.kp, 0, 1e6, .05, 3, ready);
             set(f[3], t.vel.ki, 0, 1e6, .05, 3, ready);
         }
@@ -385,21 +444,31 @@ class DjiMotorCard final : public DeviceCardBase {
 public:
     DjiMotorCard(CanopySession& session, const DeviceInstanceSnapshot& dev)
         : DeviceCardBase(Gtk::Orientation::VERTICAL, 6), session_(session), id_(dev.instance_id),
-          state_(*std::static_pointer_cast<const DjiState>(dev.state)),
-          units_(std::vector<Glib::ustring>{dji::voltage(state_.config) ? "raw" : "A",
-                                            dji::voltage(state_.config) ? "V" : "N·m"}) {
+          state_(*std::static_pointer_cast<const DjiState>(dev.state)) {
         for (auto css : {"canopy-surface", "canopy-card", "canopy-motor-bar", "canopy-dji"})
             add_css_class(css);
-        auto& head = box();
+        auto& head = box(8);
+        head.add_css_class("canopy-motor-header");
         head.append(icon("motor", 20));
         auto& title = label(dev.name, "canopy-heading");
         expand(title);
         title.set_tooltip_text(dev.name);
         head.append(title);
         head.append(label(dev.model.substr(dev.model.find('/') + 1), "canopy-pill-wisp"));
-        auto& binding = label(dev.binding_summary, "canopy-mono");
-        binding.add_css_class("canopy-id-chip");
-        head.append(binding);
+        bool gm = state_.config.model == GM6020;
+        if (gm) {
+            drive_switch_.set_name("dji-drive-switch");
+            drive_switch_.signal_clicked().connect([this] {
+                switch_drive(dji::voltage(state_.config) ? DjiDriveMode::Current : DjiDriveMode::Voltage);
+            });
+            head.append(drive_switch_);
+        }
+        binding_.add_css_class("canopy-mono");
+        binding_.add_css_class("canopy-id-chip");
+        head.append(binding_);
+        status_.add_css_class("canopy-motor-status");
+        status_.set_valign(Gtk::Align::CENTER);
+        enable_.set_valign(Gtk::Align::CENTER);
         head.append(status_);
         head.append(enable_);
         head.append(zero_);
@@ -416,14 +485,13 @@ public:
         append(metrics_);
         reason_.add_css_class("canopy-banner-warn");
         append(reason_);
-        bool volt = dji::voltage(state_.config);
-        if (volt) {
-            mode_.set_item_label(0, "电压");
+        if (gm) {
+            no_response_box_ = &make_no_response_banner([this] { switch_drive(DjiDriveMode::Voltage); });
+            append(*no_response_box_);
             advisory_.set_text("电压环 MIT 为开环估算 (V = I·R + Ke·ω)，受母线电压及温升影响。建议使用固件 ≥ "
                                "1.0.11.2 的电流环。");
             advisory_.set_wrap(true);
             advisory_.add_css_class("canopy-banner-warn");
-            mode_.set_item_tooltip(3, advisory_.get_text());
             append(advisory_);
         }
         auto& control = box();
@@ -435,12 +503,12 @@ public:
         append(control);
         append(slider_);
         pages_.set_name("dji-mode-params");
-        auto limit = volt ? "电压限幅 · raw" : "安全限流 · A";
-        build_page(Direct, {limit});
-        build_page(Velocity, {"Vel Kp", "Vel Ki", "Vel Kd", limit});
-        build_page(Position, {"Pos Kp", "最大转速 · rad/s", "Vel Kp", "Vel Ki", limit});
+        build_page(Direct, {});
+        build_page(Velocity, {"Vel Kp", "Vel Ki", "Vel Kd"});
+        build_page(Position, {"Pos Kp", "最大转速 · rad/s", "Vel Kp", "Vel Ki"});
         build_page(Mit, {"Kp · N·m/rad", "Kd · N·m·s/rad", "速度 · rad/s", "前馈 · N·m", "力矩限幅 · N·m"});
         append(pages_);
+        sync_drive();
         enable_.signal_clicked().connect([this] { session_.set_device_enabled(id_, enable_.get_active()); });
         zero_.signal_clicked().connect([this] { send(DjiSetZero{}); });
         remove_.signal_clicked().connect([this] { session_.unbind_device(id_); });
@@ -450,21 +518,33 @@ public:
             slider_.set_sensitive(false);
             send(DjiControlMode(i));
         });
-        units_.property_selected().signal_changed().connect([this, volt] {
+        units_.property_selected().signal_changed().connect([this] {
             if (syncing_)
                 return;
             pages_.set_sensitive(false);
             slider_.set_sensitive(false);
-            send(units_.get_selected() == 0 ? DjiDirectUnit::Native
-                 : volt                     ? DjiDirectUnit::Volts
-                                            : DjiDirectUnit::TorqueNm);
+            send(units_.get_selected() == 0    ? DjiDirectUnit::Native
+                 : dji::voltage(state_.config) ? DjiDirectUnit::Volts
+                                               : DjiDirectUnit::TorqueNm);
         });
         slider_.changed.connect([this](double v) { send(DjiTarget{v}); });
+        slider_.bounds_changed.connect(
+            [this](double lo, double hi) { custom_bounds_[int(state_.mode)] = std::pair{lo, hi}; });
     }
     void update(const SessionSnapshot& session, const DeviceInstanceSnapshot& dev) override {
         syncing_ = true;
-        state_ = *std::static_pointer_cast<const DjiState>(dev.state);
+        auto& next = *std::static_pointer_cast<const DjiState>(dev.state);
+        bool drive_changed = next.config.drive != state_.config.drive;
+        if (next.direct_unit != state_.direct_unit)
+            custom_bounds_[int(Direct)].reset();
+        state_ = next;
         auto& s = state_;
+        if (drive_changed) {
+            custom_bounds_ = {};
+            switch_failed_ = false;
+            sync_drive();
+        }
+        text(binding_, dev.binding_summary);
         bool online = session.connected && session.channel_started, ready = can_send(session) && !dev.faulted,
              active = ready && dev.enabled;
         text(status_, !online ? "离线" : dev.faulted ? "故障" : dev.enabled ? "已使能" : "未使能");
@@ -475,8 +555,13 @@ public:
         style(enable_, "canopy-primary", !dev.enabled);
         zero_.set_sensitive(ready && s.measured);
         remove_.set_sensitive(!dev.enabled && !upgrading(session));
-        text(reason_, dev.faulted ? dev.fault_text : dev.disarmed_reason);
+        text(reason_, dev.faulted ? dev.fault_text : switch_failed_ ? drive_error : dev.disarmed_reason);
         reason_.set_visible(!reason_.get_text().empty());
+        if (no_response_box_) {
+            drive_switch_.set_sensitive(ready || !session.connected);
+            no_response_box_->set_visible(!dji::voltage(s.config) && s.current_no_response);
+            no_response_box_->set_sensitive(ready);
+        }
         text(metrics_,
              s.measured
                  ? std::format(
@@ -491,15 +576,16 @@ public:
                            ? std::format("输出 {:+.2f} V · raw {:+}", s.command_volts, s.raw_tx_cmd)
                            : std::format("输出 {:+.2f} A · raw {:+}", s.command_amps, s.raw_tx_cmd));
         auto tr = track(s);
+        tr.cfg.apply_window(custom_bounds_[int(s.mode)], tr.target);
         // A zero safety limit leaves no draggable range.
         slider_.set_visible(tr.cfg.min < tr.cfg.max);
         if (tr.cfg.min < tr.cfg.max)
             slider_.configure(tr.cfg);
         slider_.update(tr.target, s.measured ? std::optional(tr.actual) : std::nullopt,
                        active && tr.cfg.min < tr.cfg.max);
-        parameters(tr, ready, active);
+        parameters(tr, ready, active, drive_changed);
         pages_.set_sensitive(ready);
-        slider_.set_sensitive(active);
+        slider_.set_sensitive(true); // Only the scale requires an armed motor.
         syncing_ = false;
     }
 };

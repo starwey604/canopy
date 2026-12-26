@@ -1,6 +1,7 @@
 #include "canopy/session.h"
 #include "check.h"
 #include <algorithm>
+#include <limits>
 
 std::size_t thread_new_calls() noexcept;
 using namespace canopy;
@@ -242,6 +243,40 @@ void session_path() {
     std::this_thread::sleep_for(10ms);
     CHECK(n == usb->device()->bus_tx_count());
 }
+void target_ranges() {
+    Bench b;
+    b.cmd(DamiaoSyncEssentials{});
+    b.drain();
+    auto select = [&](Mode mode) {
+        b.cmd(DamiaoSwitchMode{mode});
+        b.drain();
+        b.enable(true);
+    };
+    b.enable(true);
+    b.cmd(MotorTarget{50, -80, 0, 0, 20});
+    auto s = b.state();
+    auto& r = s->profile.ranges;
+    CHECK(s->target.p_des == r.p_max && s->target.v_des == r.v_min && s->target.t_ff == r.t_max);
+    b.cmd(MotorTarget{-50, 80, 0, 0, -20});
+    CHECK(b.state()->target.p_des == r.p_min);
+
+    select(Mode::PosVel);
+    b.cmd(DamiaoPosVelTarget{50, -80});
+    auto pv = Codec::decode_pos_vel(b.last);
+    CHECK(pv && pv->p_des == 50 && pv->v_des == 80);
+    select(Mode::Vel);
+    b.cmd(DamiaoVelTarget{-80});
+    auto vel = Codec::decode_vel(b.last);
+    CHECK(vel && vel->v_des == -80);
+    select(Mode::ForcePos);
+    b.cmd(DamiaoForcePosTarget{-50, 150, 2});
+    auto fp = Codec::decode_force_pos(b.last);
+    CHECK(fp && fp->p_des == -50 && fp->v_lim == 100 && fp->i_lim_pu == 1);
+    b.silent = true;
+    b.cmd(DamiaoForcePosTarget{1e100, -1, -1});
+    fp = Codec::decode_force_pos(b.last);
+    CHECK(fp && fp->p_des == std::numeric_limits<float>::max() && !fp->v_lim && !fp->i_lim_pu);
+}
 void motion() {
     Bench b;
     b.cmd(DamiaoSyncEssentials{});
@@ -302,6 +337,7 @@ void motion() {
 int main() try {
     golden();
     protocol();
+    target_ranges();
     motion();
     address_ack();
     priority_switch();

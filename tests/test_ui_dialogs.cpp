@@ -7,6 +7,7 @@
 #include "canopy/ui/mode_segmented_bar.h"
 #include "canopy/ui/waveform_widget.h"
 #include "gtk_test_helpers.h"
+#include <cmath>
 #include <giomm/listmodel.h>
 #include <gtkmm/adjustment.h>
 #include <gtkmm/application.h>
@@ -15,6 +16,7 @@
 #include <gtkmm/settings.h>
 #include <gtkmm/spinbutton.h>
 #include <gtkmm/stackswitcher.h>
+#include <gtkmm/stringlist.h>
 #include <gtkmm/version.h>
 
 using namespace canopy;
@@ -52,6 +54,29 @@ void backdrop(ModalDialogHost& modal, bool start_inside, bool end_inside) {
         return;
     }
     throw std::runtime_error("Missing backdrop gesture");
+}
+void check_header(DeviceDetailWindow& detail) {
+    auto& header = *detail.get_titlebar();
+    auto* pill = find<Gtk::Label>(header, [](auto& l) { return l.has_css_class("canopy-detail-status"); });
+    CHECK(pill && pill->get_parent()->has_css_class("canopy-detail-actions"));
+    CHECK(pill->get_parent()->get_margin_end() == 8);
+    auto bounds = [&](Gtk::Widget& w) {
+        graphene_rect_t rect;
+        CHECK(w.get_mapped() && gtk_widget_compute_bounds(w.gobj(), header.gobj(), &rect));
+        CHECK(rect.size.height > 0);
+        return rect;
+    };
+    auto status = bounds(*pill);
+    auto enable = bounds(widget<Gtk::ToggleButton>(header));
+    auto stop = bounds(button(header, "急停"));
+    CHECK(std::abs(status.size.height - enable.size.height) <= 2);
+    CHECK(std::abs(status.size.height - stop.size.height) <= 2);
+    CHECK(enable.origin.x - (status.origin.x + status.size.width) >= 4);
+    CHECK(stop.origin.x - (enable.origin.x + enable.size.width) >= 4);
+}
+void enter(Gtk::Entry& entry, const char* value) {
+    entry.set_text(value);
+    g_signal_emit_by_name(entry.gobj(), "activate");
 }
 void controls(ModalDialogHost& modal) {
     auto* page = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL);
@@ -93,6 +118,39 @@ void controls(ModalDialogHost& modal) {
     CHECK(contains(slider, "电流 · A") && contains(slider, "+1.25 A") && contains(slider, "-0.50 A"));
     scale.set_value(2.);
     CHECK(commands == 3);
+    auto& lo = widget<Gtk::Entry>(slider, "slider-bound-min");
+    auto& hi = widget<Gtk::Entry>(slider, "slider-bound-max");
+    int edits = 0;
+    slider.bounds_changed.connect([&](double min, double max) {
+        CHECK(adj->get_lower() == min && adj->get_upper() == max);
+        ++edits;
+    });
+    cfg.hard_min = -5;
+    cfg.hard_max = 5;
+    slider.configure(cfg);
+    CHECK(lo.get_text() == "-3.00" && hi.get_text() == "+3.00" && !edits);
+    enter(hi, "  +1.5 ");
+    CHECK(edits == 1 && adj->get_upper() == 1.5 && scale.get_value() == 1.5 && commands == 3);
+    enter(lo, "-10");
+    enter(hi, "100");
+    CHECK(edits == 3 && adj->get_lower() == -5 && adj->get_upper() == 5);
+    for (auto invalid : {"5", "abc", "NaN", "-inf", "1.2x"}) {
+        lo.set_text(invalid);
+        CHECK(lo.has_css_class("canopy-invalid"));
+        g_signal_emit_by_name(lo.gobj(), "activate");
+        CHECK(!lo.has_css_class("canopy-invalid") && lo.get_text() == "-5.00" && edits == 3);
+    }
+    CHECK(lo.grab_focus());
+    lo.set_text("-2.25");
+    slider.configure(cfg);
+    slider.update(0, {}, false);
+    CHECK(lo.get_text() == "-2.25" && hi.get_text() == "+3.00" && edits == 3);
+    CHECK(hi.grab_focus());
+    CHECK(adj->get_lower() == -2.25 && edits == 4 && commands == 3);
+    CHECK(button(bar, "电压").grab_focus());
+    cfg.editable_bounds = false;
+    slider.configure(cfg);
+    CHECK(!lo.get_editable() && !hi.get_can_focus() && edits == 4 && commands == 3);
     backdrop(modal, false, false);
     CHECK(modal.is_open());
     modal.dismiss();
@@ -250,8 +308,9 @@ int main() try {
     CHECK(contains(form, "0x208") && contains(form, "DATA[6..7]") && contains(form, "0.1800"));
     model.set_selected(2);
     CHECK(esc_id.get_value() == 7 && contains(form, "0x2FE") && contains(form, "0x20B"));
+    CHECK(contains(form, "RoboMaster Assistant"));
     model.set_selected(3);
-    CHECK(contains(form, "0x2FF") && contains(form, "0.7410"));
+    CHECK(contains(form, "0x2FF") && contains(form, "0.7410") && contains(form, "橙灯常亮"));
     model.set_selected(1);
     esc_id.set_value(2);
     CHECK(contains(form, "0x200") && contains(form, "DATA[2..3]") && contains(form, "0x202"));
@@ -291,6 +350,8 @@ int main() try {
     auto& dji_modes = widget<ModeSegmentedBar>(dji_card);
     auto& dji_stack = widget<Gtk::Stack>(dji_card, "dji-mode-params");
     auto& dji_track = widget<DualTrackSlider>(dji_card);
+    auto dji_adj = widget<Gtk::Scale>(dji_track).get_adjustment();
+    CHECK(dji_adj->get_lower() == -20 && dji_adj->get_upper() == 20);
     auto dji_state = [&] {
         auto current = snap();
         auto dev = std::ranges::find(current.devices, dji_id, &DeviceInstanceSnapshot::instance_id);
@@ -304,12 +365,29 @@ int main() try {
         click(dji_modes, title);
         wait([&] { return dji_stack.get_visible_child_name() == page && contains(dji_track, units); });
         CHECK(!widget<Gtk::Scale>(dji_track).is_sensitive() && dji_state()->raw_tx_cmd == 0);
+        if (dji_state()->mode == DjiControlMode::Velocity) {
+            CHECK(std::abs(dji_adj->get_upper() - 49.1) < .2);
+            auto& hi = widget<Gtk::Entry>(dji_track, "slider-bound-max");
+            CHECK(hi.is_sensitive());
+            enter(hi, "120");
+            CHECK(dji_adj->get_upper() == 120);
+            auto& target = widget<Gtk::SpinButton>(*dji_stack.get_visible_child());
+            CHECK(target.get_adjustment()->get_upper() == 1e6);
+        }
     }
+    CHECK(dji_adj->get_upper() == 20);
+    click(dji_modes, "速度");
+    wait([&] { return dji_stack.get_visible_child_name() == "vel" && dji_adj->get_upper() == 120; });
+    click(dji_modes, "电流");
+    wait([&] { return dji_stack.get_visible_child_name() == "direct"; });
     auto& wm = window.window_manager();
     CHECK(!wm.open_device_detail(UINT64_MAX, snap()));
     auto& dm_card = *card("达妙 #1");
     auto& mode_bar = widget<ModeSegmentedBar>(dm_card);
     auto& pages = widget<Gtk::Stack>(dm_card, "damiao-mode-params");
+    auto& dm_track = widget<DualTrackSlider>(dm_card);
+    auto dm_adj = widget<Gtk::Scale>(dm_track).get_adjustment();
+    auto& dm_hi = widget<Gtk::Entry>(dm_track, "slider-bound-max");
     auto dm_state = [&] { return std::static_pointer_cast<const DamiaoState>(snap().devices.front().state); };
     wait([&] { return contains(dm_card, "FW 7018.03") && mode_bar.is_sensitive(); });
     CHECK(dm_state()->control_period_us == 1000 && pages.get_visible_child_name() == "mit");
@@ -318,12 +396,22 @@ int main() try {
         click(mode_bar, label);
         wait([&] { return pages.get_visible_child_name() == page && mode_bar.is_sensitive(); });
         CHECK(!dm_state()->enabled);
+        auto m = dm_state();
+        if (m->mode == DamiaoControlMode::Vel) {
+            double v = m->has_param(6) ? m->param_float(6) : m->profile.soft_limits.v_max;
+            CHECK(dm_adj->get_upper() == v);
+        } else {
+            CHECK(dm_adj->get_upper() == m->profile.soft_limits.p_max);
+        }
+        enter(dm_hi, "80");
+        CHECK(dm_adj->get_upper() == (m->mode == DamiaoControlMode::Mit ? m->profile.soft_limits.p_max : 80));
     }
     click(widget<Gtk::Button>(dm_card, "motor-detail"));
     auto* detail = wm.find_device_detail(dm_id);
     CHECK(detail && wm.open_detail_count() == 1);
     auto& wave = widget<WaveformWidget>(*detail);
     wait([&] { return detail->get_mapped() && wave.get_width() > 0; });
+    check_header(*detail);
     CHECK(!gtk_window_get_transient_for(detail->gobj()) && !detail->get_modal());
     CHECK(detail->has_css_class("canopy") && detail->has_css_class("canopy-dark"));
     CHECK(widget<Gtk::Paned>(*detail).get_end_child() == &wave &&
@@ -353,6 +441,9 @@ int main() try {
     CHECK(second && wm.open_detail_count() == 2);
     auto& panel = widget<DeviceDetailPanelBase>(*second);
     wait([&] { return panel.get_mapped() && widget<WaveformWidget>(*second).get_width() > 0; });
+    check_header(*second);
+    CHECK(widget<Gtk::SpinButton>(panel, "dji-min").is_sensitive());
+    CHECK(widget<Gtk::SpinButton>(panel, "dji-max").is_sensitive());
     auto& gear = widget<Gtk::SpinButton>(panel, "dji-gear");
     gear.set_value(1);
     CHECK(gear.has_css_class("canopy-dirty"));
@@ -387,6 +478,71 @@ int main() try {
     second->close();
     CHECK(wm.open_detail_count() == 0);
     settle();
+
+    auto gm_id = session->bind_device("dji_rm", "GM6020 #1", DjiBindConfig{DjiModel::GM6020, 1});
+    CHECK(gm_id);
+    wait([&] { return card("GM6020 #1") && contains(*card("GM6020 #1"), "TX 0x1FE[0]"); });
+    auto& gm_card = *card("GM6020 #1");
+    auto& drive = widget<Gtk::Button>(gm_card, "dji-drive-switch");
+    auto& gm_modes = widget<ModeSegmentedBar>(gm_card);
+    auto& gm_units = widget<Gtk::DropDown>(gm_card);
+    auto& gm_track = widget<DualTrackSlider>(gm_card);
+    enter(widget<Gtk::Entry>(gm_track, "slider-bound-max"), "1.5");
+    click(gm_card, "详情");
+    auto* gm_detail = wm.find_device_detail(gm_id);
+    CHECK(gm_detail);
+    auto& gm_panel = widget<DeviceDetailPanelBase>(*gm_detail);
+    wait([&] { return contains(gm_panel, "GM6020 · 电流环") && gm_panel.get_width() > 0; });
+    check_header(*gm_detail);
+    auto* velocity = find<Gtk::Expander>(gm_panel, [](auto& exp) {
+        return exp.get_label() == "速度环 · Velocity";
+    });
+    CHECK(velocity);
+    velocity->set_expanded(true);
+    auto& limit = widget<Gtk::SpinButton>(gm_panel, "dji-limit");
+    auto& output = widget<Gtk::SpinButton>(gm_panel, "dji-vel-output");
+    auto& resistance = widget<Gtk::SpinButton>(gm_panel, "dji-r");
+    auto check_drive = [&](bool volt) {
+        wait([&] {
+            return contains(gm_card, volt ? "TX 0x1FF[0]" : "TX 0x1FE[0]") &&
+                   contains(gm_panel, volt ? "TX 0x1FF [0]" : "TX 0x1FE [0]") &&
+                   contains(gm_panel, volt ? "GM6020 · 电压环" : "GM6020 · 电流环");
+        });
+        CHECK(wm.find_device_detail(gm_id) == gm_detail && card("GM6020 #1") == &gm_card);
+        CHECK(drive.get_label() == (volt ? "电压环" : "电流环"));
+        CHECK(button(gm_modes, volt ? "电压" : "电流").get_mapped());
+        CHECK(contains(gm_card, volt ? "电压限幅 · raw" : "安全限流 · A"));
+        auto units = std::dynamic_pointer_cast<Gtk::StringList>(gm_units.get_model());
+        CHECK(units && gm_units.get_selected() == 0 && units->get_string(0) == (volt ? "raw" : "A") &&
+              units->get_string(1) == (volt ? "V" : "N·m"));
+        CHECK(resistance.get_parent()->get_visible() == volt);
+        double max = volt ? 25000 : 3;
+        CHECK(widget<Gtk::Scale>(gm_track).get_adjustment()->get_upper() == max);
+        for (auto* f : {&limit, &output}) {
+            CHECK(f->get_adjustment()->get_upper() == max && f->get_value() == max);
+            CHECK(f->get_adjustment()->get_step_increment() == (volt ? 50 : .05));
+            CHECK(f->get_digits() == (volt ? 0u : 2u) && !f->has_css_class("canopy-dirty"));
+        }
+    };
+    limit.set_value(1);
+    CHECK(limit.has_css_class("canopy-dirty"));
+    click(gm_panel, "电压环 (0x1FF)");
+    check_drive(true);
+    screenshot(*gm_detail, "gm6020_voltage_light.png");
+    click(drive);
+    check_drive(false);
+    CHECK(session->virtual_device(adapter)->set_dji_gm6020_mode(1, DjiDriveMode::Voltage));
+    CHECK(session->set_device_enabled(gm_id, true));
+    CHECK(session->send_device_command(gm_id, DjiCommand{DjiTarget{.5}}));
+    wait([&] { return contains(gm_card, "GM6020 未响应") && contains(gm_panel, "GM6020 未响应"); });
+    click(gm_panel, "切换至电压环");
+    check_drive(true);
+    CHECK(!contains(gm_card, "GM6020 未响应") && !contains(gm_panel, "GM6020 未响应"));
+    click(gm_panel, "电流环 (0x1FE)");
+    check_drive(false);
+    gm_detail->close();
+    CHECK(session->unbind_device(gm_id));
+
     CHECK(wm.open_device_detail(dji_id, snap()));
     auto factory = [] {
         return std::make_unique<Gtk::Window>();

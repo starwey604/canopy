@@ -167,6 +167,23 @@ headerbar.canopy-bar {
 .canopy-target { color: var(--accent-ink); }
 scale.canopy-dual-slider { padding: 0 11px; opacity: 0; }
 scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
+.canopy .canopy-slider-bound {
+  min-height: 22px;
+  padding: 1px 6px;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+}
+.canopy .canopy-slider-bound:hover, .canopy .canopy-slider-bound:focus-within {
+  border-color: var(--accent);
+  background: var(--field);
+  color: var(--ink);
+}
+.canopy .canopy-slider-bound.canopy-invalid {
+  border-color: var(--err);
+  color: var(--err);
+}
 .canopy-slot { padding: 2px 6px; border-bottom: 1px solid var(--line); }
 .canopy-slot button { padding: 1px 9px; min-height: 22px; }
 .canopy-slot .canopy-mono { font-size: 12px; }
@@ -324,6 +341,16 @@ scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
 .canopy .canopy-motor-bar {
   padding: 12px 16px;
 }
+.canopy .canopy-motor-header button, headerbar.canopy-bar .canopy-detail-actions button,
+.canopy .canopy-motor-status, headerbar.canopy-bar .canopy-detail-status {
+  margin: 0;
+  min-height: 28px;
+  padding: 0 9px;
+}
+.canopy .canopy-motor-status, headerbar.canopy-bar .canopy-detail-status {
+  border: 1px solid transparent;
+}
+headerbar.canopy-bar .canopy-detail-actions button { min-width: 58px; }
 .canopy .canopy-id-chip {
   font-size: 12px;
   padding: 2px 7px;

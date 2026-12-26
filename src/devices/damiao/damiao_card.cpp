@@ -13,6 +13,7 @@ class DamiaoMotorCard final : public DeviceCardBase {
     Gtk::Button zero_{"设零"}, clear_{"清错"}, remove_{"×"};
     ModeSegmentedBar modes_{"MIT", "位置速度", "速度", "力位混控"};
     DualTrackSlider slider_{SliderConfig{}};
+    std::array<std::optional<std::pair<double, double>>, 4> custom_bounds_;
     Gtk::Stack params_;
     Gtk::SpinButton kp_, kd_, vel_, torque_, pv_, speed_, limit_, current_;
     Mode mode_{Mode::Mit};
@@ -59,6 +60,8 @@ class DamiaoMotorCard final : public DeviceCardBase {
         SliderConfig cfg{r.p_min, r.p_max, .01, .5, 3, "rad", "目标位置"};
         switch (mode_) {
         case Mode::Mit:
+            cfg.hard_min = r.p_min;
+            cfg.hard_max = r.p_max;
             cfg.step = .001;
             cfg.page_step = .1;
             cfg.caption = "MIT 位置 · 软限位";
@@ -70,13 +73,15 @@ class DamiaoMotorCard final : public DeviceCardBase {
             break;
         case Mode::PosVel:
             target_ = m.pos_vel_target.p_des;
-            sync(pv_, m.pos_vel_target.v_des, 0, r.v_max);
+            sync(pv_, m.pos_vel_target.v_des, 0, 1e6);
             break;
-        case Mode::Vel:
-            cfg = {r.v_min, r.v_max, .05, 1, 2, "rad/s", "目标速度"};
+        case Mode::Vel: {
+            double v = m.has_param(6) && m.param_float(6) > 0 ? double(m.param_float(6)) : r.v_max;
+            cfg = {-v, v, .05, 1, 2, "rad/s", "目标速度"};
             target_ = m.vel_target.v_des;
-            sync(speed_, target_, r.v_min, r.v_max);
+            sync(speed_, target_, cfg.hard_min, cfg.hard_max);
             break;
+        }
         case Mode::ForcePos:
             cfg.caption = "目标位置 (PVT)";
             target_ = m.force_pos_target.p_des;
@@ -87,6 +92,7 @@ class DamiaoMotorCard final : public DeviceCardBase {
                             : "");
             break;
         }
+        cfg.apply_window(custom_bounds_[i], target_);
         slider_.configure(cfg);
         slider_.update(target_, t ? std::optional(mode_ == Mode::Vel ? t->vel : t->pos) : std::nullopt,
                        armed_);
@@ -98,7 +104,8 @@ public:
         : DeviceCardBase(Gtk::Orientation::VERTICAL, 7), session_(session), id_(dev.instance_id) {
         for (auto c : {"canopy-surface", "canopy-card", "canopy-motor-bar"})
             add_css_class(c);
-        auto& header = box();
+        auto& header = box(8);
+        header.add_css_class("canopy-motor-header");
         header.append(icon("motor", 20));
         auto& title = label(dev.name, "canopy-heading");
         title.set_tooltip_text(dev.name);
@@ -113,6 +120,9 @@ public:
         header.append(fw_);
         header.append(sync_);
         header.append(binding_);
+        state_.add_css_class("canopy-motor-status");
+        state_.set_valign(Gtk::Align::CENTER);
+        enable_.set_valign(Gtk::Align::CENTER);
         header.append(state_);
         header.append(reason_);
         header.append(enable_);
@@ -155,9 +165,9 @@ public:
         spin(mit, kd_, "Kd", 0, 5, .05, 2);
         spin(mit, vel_, "前馈速度 · rad/s", -30, 30, .1, 2);
         spin(mit, torque_, "前馈力矩 · N·m", -10, 10, .05, 2);
-        spin(page("pos_vel"), pv_, "最大速度限幅 · rad/s", 0, 30, .5, 2);
+        spin(page("pos_vel"), pv_, "最大速度限幅 · rad/s", 0, 1e6, .5, 2);
         auto& vel = page("vel");
-        spin(vel, speed_, "目标速度微调 · rad/s", -30, 30, .1, 2);
+        spin(vel, speed_, "目标速度微调 · rad/s", -1e6, 1e6, .1, 2);
         auto& stop = *Gtk::make_managed<Gtk::Button>("急停归零 (v=0)");
         stop.signal_clicked().connect([this] { send(0); });
         vel.append(stop);
@@ -173,6 +183,8 @@ public:
             modes_.set_active_index(int(mode_) - 1);
         });
         slider_.changed.connect([this](double x) { send(x); });
+        slider_.bounds_changed.connect(
+            [this](double lo, double hi) { custom_bounds_[int(mode_) - 1] = std::pair{lo, hi}; });
         enable_.signal_clicked().connect([this] { session_.set_device_enabled(id_, enable_.get_active()); });
         zero_.signal_clicked().connect([this] { command(DamiaoSetZero{}); });
         clear_.signal_clicked().connect([this] { command(DamiaoClearError{}); });

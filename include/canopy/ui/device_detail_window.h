@@ -7,6 +7,7 @@
 #include <gtkmm/label.h>
 #include <gtkmm/paned.h>
 #include <gtkmm/scrolledwindow.h>
+#include <gtkmm/sizegroup.h>
 #include <gtkmm/togglebutton.h>
 #include <gtkmm/window.h>
 
@@ -41,6 +42,7 @@ class DeviceDetailWindow final : public Gtk::Window {
     Gtk::Label state_pill_;
     Gtk::ToggleButton enable_btn_{"使能"};
     Gtk::Button estop_btn_{"急停"};
+    Glib::RefPtr<Gtk::SizeGroup> action_height_{Gtk::SizeGroup::create(Gtk::SizeGroup::Mode::VERTICAL)};
 
     // Horizontal split body
     Gtk::Paned split_{Gtk::Orientation::HORIZONTAL};

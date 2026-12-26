@@ -1,4 +1,5 @@
 #include "canopy/session.h"
+#include "canopy/devices/dji_rm.h"
 #include "canopy/gs_usb.h"
 #include "canopy/wisp_ext_client.h"
 #include "canopy/ota_image.h"
@@ -497,6 +498,20 @@ struct CanopySession::Impl {
             }
             return ok;
         });
+    }
+    void require_free_slot(TxSlotClaim claim, uint64_t skip = 0) const {
+        require(claim.length && claim.offset + claim.length <= 8, "Invalid TX slot");
+        for (auto& [key, d] : drivers) {
+            if (key == skip)
+                continue;
+            for (auto other : d->claimed_tx_slots())
+                require(!slots_overlap(claim, other), "TX slot already bound");
+            if (d->family_id() == "damiao") {
+                auto m = std::static_pointer_cast<const DamiaoState>(d->snapshot());
+                for (auto pending : m->pending_addresses)
+                    require(!pending.claims(claim.can_id), "TX slot reserved by ID write");
+            }
+        }
     }
     template <class Operation> void device_command(uint64_t id, Operation op) {
         auto& driver = *drivers.at(id);
@@ -1329,19 +1344,8 @@ uint64_t CanopySession::bind_device(std::string_view family_id, std::string name
         for (auto rx : driver->claimed_rx_ids())
             for (auto& [key, d] : p.drivers)
                 require(!std::ranges::contains(d->claimed_rx_ids(), rx), "RX ID already bound");
-        for (auto claim : driver->claimed_tx_slots()) {
-            for (auto& dev : p.s.devices) {
-                if (dev.family_id != "damiao")
-                    continue;
-                auto m = std::static_pointer_cast<const DamiaoState>(dev.state);
-                for (auto pending : m->pending_addresses)
-                    require(!pending.claims(claim.can_id), "TX slot reserved by ID write");
-            }
-            require(claim.length && claim.offset + claim.length <= 8, "Invalid TX slot");
-            for (auto& [key, d] : p.drivers)
-                for (auto other : d->claimed_tx_slots())
-                    require(!slots_overlap(claim, other), "TX slot already bound");
-        }
+        for (auto claim : driver->claimed_tx_slots())
+            p.require_free_slot(claim);
         p.drivers.emplace(p.next_instance_id, std::move(driver));
         id = p.next_instance_id++;
     });
@@ -1368,6 +1372,21 @@ bool CanopySession::set_device_enabled(uint64_t id, bool enabled) {
 }
 bool CanopySession::send_device_command(uint64_t id, std::any cmd) {
     return impl_->command([&] {
+        auto* dji = std::any_cast<DjiCommand>(&cmd);
+        auto* drive = dji ? std::get_if<DjiDriveMode>(dji) : nullptr;
+        if (drive) {
+            auto& driver = *impl_->drivers.at(id);
+            require(driver.family_id() == "dji_rm", "Invalid device");
+            auto next = std::static_pointer_cast<const DjiState>(driver.snapshot())->config;
+            require(next.model == DjiModel::GM6020, "Drive switching requires GM6020");
+            if (next.drive != *drive) {
+                next.drive = *drive;
+                impl_->require_free_slot(dji_slot(next), id);
+                // Flush the old shared frame before moving the claim, including on TX failure.
+                if (driver.enabled())
+                    impl_->device_command(id, [](auto& d, auto& bus) { return d.set_enabled(false, bus); });
+            }
+        }
         auto* dm = std::any_cast<DamiaoCommand>(&cmd);
         if (dm && std::holds_alternative<DamiaoWriteParams>(*dm)) {
             auto& driver = *impl_->drivers.at(id);
@@ -1384,10 +1403,11 @@ bool CanopySession::send_device_command(uint64_t id, std::any cmd) {
                 require(damiao_binding_error(impl_->s.devices, address, id).empty(), "Damiao ID conflict");
             }
         }
-        if (!impl_->s.connected && dm && std::holds_alternative<DamiaoSwitchMode>(*dm)) {
+        if (!impl_->s.connected && (drive || (dm && std::holds_alternative<DamiaoSwitchMode>(*dm)))) {
             auto& driver = *impl_->drivers.at(id);
             auto bus = impl_->context();
-            require(driver.family_id() == "damiao" && driver.apply_command(cmd, bus), "Invalid preview");
+            require((drive || driver.family_id() == "damiao") && driver.apply_command(cmd, bus),
+                    "Invalid preview");
             return;
         }
         impl_->device_command(id, [&](auto& d, auto& bus) { return d.apply_command(cmd, bus); });

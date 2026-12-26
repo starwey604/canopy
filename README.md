@@ -20,6 +20,11 @@ workbench and the tests can run without a USB adapter or motor.
 4. Disconnect and choose **Virtual Generic gs_usb** to try host scheduling
    without Wisp extensions.
 
+On either motor card, edit the numbers below the slider to change the drag
+range for that mode, even while disabled. Press **Enter** or leave the field
+to apply, or **Esc** to cancel. This sends no command and does not set a
+safety limit. Typing a target outside the window expands it to show the target.
+
 ## Try Damiao V1.3
 
 In **设备 → 添加设备 → 达妙**, enter the ESC and Master IDs. The virtual
@@ -27,6 +32,9 @@ pairs are `0x01/0x11`, `0x02/0x12` and `0x03/0x13`. The GUI reads the mode,
 mapping limits and firmware on connection. While enabled it repeats the
 target every millisecond. Switching between **MIT**, **位置速度**, **速度**
 and **力位混控** disables the motor; check the target before enabling again.
+PMAX and VMAX constrain MIT targets. The other modes transmit floating-point
+position or velocity targets; **力位混控** still limits speed to 0–100 rad/s
+and current to 0–100% of full scale.
 
 Open **详情** for the waveform and register editor. **写入修改** changes RAM;
 use **保存到 Flash** separately to retain settings across a virtual power cycle.
@@ -43,6 +51,12 @@ Select a mode on the card, then click **使能**. **速度** uses rad/s and
 zero. Direct drive accepts A or N·m, or signed counts or volts on GM6020
 voltage drives (25000 = 24 V at nominal bus voltage).
 
+New bindings and **恢复默认参数** set the output limit to 10 A (C610),
+20 A (C620), 3 A (GM6020 current) or 25000 counts (GM6020 voltage).
+Use **详情** to lower the output limit before enabling. The position bounds
+set the default slider range for **位置** and **MIT**; enable **启用软位置限位**
+to enforce them on targets.
+
 **MIT** runs a host-side spring and damper at 1 kHz. Set position with the
 slider, then adjust stiffness, damping, velocity and feedforward torque below.
 Open **详情** to inspect the waveform, set gear ratio and torque constant,
@@ -51,8 +65,18 @@ voltage from winding resistance and rotor speed; use current mode for
 closed-loop current control.
 
 Feedback IDs 0x205–0x208 have two possible bindings. Choose the actual model;
-bulk bind leaves these for manual selection. GM6020 current control requires
-firmware 1.0.11.2 or later. The simulator defaults to current mode.
+bulk bind leaves these for manual selection.
+
+For GM6020, click **电流环** or **电压环** on the card or choose the drive
+in **详情 → 电机与机械配置**. This changes Canopy's command ID, not the
+motor's firmware setting. Switching disarms the motor and restores the new
+mode's PID defaults and output limit. Check the limit before re-enabling.
+
+Factory GM6020s use voltage mode (0x1FF/0x2FF). Current mode (0x1FE/0x2FE)
+requires firmware 1.0.11.2 or later and the current-loop switch enabled in
+RoboMaster Assistant. If feedback continues but the motor doesn't respond
+to current commands, the warning offers **切换至电压环**. The simulator
+defaults to current mode.
 
 Virtual telemetry defaults to 25 Hz for browsing. For fast multi-turn control
 select **详情 → 虚拟总线反馈切换至 1 kHz** or call

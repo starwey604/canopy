@@ -65,10 +65,20 @@ DeviceDetailWindow::DeviceDetailWindow(CanopySession& session, const DeviceUiReg
     estop_btn_.signal_clicked().connect([this] { session_.trigger_estop(); });
     enable_btn_.signal_clicked().connect(
         [this] { session_.set_device_enabled(instance_id_, enable_btn_.get_active()); });
-    state_pill_.set_valign(Gtk::Align::CENTER);
-    header_.pack_end(estop_btn_);
-    header_.pack_end(enable_btn_);
-    header_.pack_end(state_pill_);
+    auto& actions = box(8);
+    actions.add_css_class("canopy-detail-actions");
+    actions.set_valign(Gtk::Align::CENTER);
+    actions.set_margin_end(8);
+    state_pill_.add_css_class("canopy-detail-status");
+    auto add_action = [&](Gtk::Widget& widget) {
+        widget.set_valign(Gtk::Align::CENTER);
+        action_height_->add_widget(widget);
+        actions.append(widget);
+    };
+    add_action(state_pill_);
+    add_action(enable_btn_);
+    add_action(estop_btn_);
+    header_.pack_end(actions);
     set_titlebar(header_);
 
     if (auto* plugin = registry.find(dev.family_id))
@@ -117,7 +127,7 @@ void DeviceDetailWindow::update(const SessionSnapshot& snap, const DeviceInstanc
     estop_btn_.set_sensitive(online);
     style(estop_btn_, "canopy-estop-armed",
           std::ranges::any_of(snap.devices, &DeviceInstanceSnapshot::enabled));
-    left_scroll_.set_sensitive(online);
+    left_scroll_.set_sensitive(online || (!snap.connected && detail_panel_->supports_offline_edits()));
     detail_panel_->update(snap, dev);
     // set_stream checks identity; keep the last capture when a disconnected driver drops its stream.
     if (snap.connected || dev.telemetry)

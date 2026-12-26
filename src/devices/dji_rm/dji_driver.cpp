@@ -67,15 +67,17 @@ using namespace one::pid;
 using Controller = PidController<Positional, double, WithIntegralLimit, WithOutputLimit,
                                  WithDerivativeOnMeasurement, WithDerivativeFilter>;
 DjiTuning defaults(DjiBindConfig c) {
+    // Keep Kd off on the unloaded GM6020 to avoid amplifying 1 rpm feedback steps.
     if (dji::voltage(c))
-        return {6, 1500, 6500, 3, 8000};
+        return {6, 300, 450, 0, dji::voltage_raw};
+    double amps = dji_spec(c.model).amps;
     if (c.model == GM6020)
-        return {6, .16, .7, .00025, 1.5};
+        return {4, .10, .15, 0, amps};
     // For the geared virtual plants Ki/Kp = damping/inertia = 1.25 /s.
     // This avoids integrating through the initial velocity transient.
     if (c.model == C610_M2006)
-        return {6, .5, .625, .0005, 3};
-    return {6, .4, .5, .0003, 4};
+        return {6, .5, .625, .0005, amps};
+    return {6, .4, .5, .0003, amps};
 }
 constexpr TelemetryChannelMeta channels[] = {
     {"pos", "位置", "rad", TelemetryGroup::Position, 0x47CBB7FF},
@@ -107,10 +109,16 @@ class DjiDriver final : public IDeviceDriver {
     std::shared_ptr<TelemetryStream> telemetry_{std::make_shared<TelemetryStream>(channels)};
     Controller vel_pid_{{}}, pos_pid_{{}};
     double rx_age_s_{};
+    double no_response_s_{0.0};
     bool enabled_{}, pid_primed_{}, pending_stop_{}, awaiting_position_{};
     std::array<uint8_t, 2> last_{};
 
     bool voltage() const { return dji::voltage(s_.config); }
+    bool responding() const { return std::abs(s_.current) >= .08 || std::abs(s_.velocity) >= .2; }
+    void clear_no_response() {
+        no_response_s_ = 0;
+        s_.current_no_response = false;
+    }
     double max_output() const { return voltage() ? dji::voltage_raw : spec_.amps; }
     double position_ref(double p) const {
         auto& m = s_.mech;
@@ -161,7 +169,7 @@ class DjiDriver final : public IDeviceDriver {
     }
     void default_pid() {
         auto t = defaults(s_.config);
-        tune({{t.pos_kp, 0, 0, 2, 12},
+        tune({{t.pos_kp, 0, 0, 2, spec_.no_load_rad_s},
               {t.vel_kp, t.vel_ki, t.vel_kd, .6 * t.soft_output_limit, t.soft_output_limit},
               t.soft_output_limit});
     }
@@ -280,14 +288,15 @@ public:
         default_pid();
         if (c.model == C610_M2006) {
             s_.mit_target = {0, 0, 1.5, .10, 0};
-            s_.mit_config = {30, 3, .54};
+            s_.mit_config = {30, 3};
         } else if (c.model == C620_M3508) {
             s_.mit_target = {0, 0, 3, .20, 0};
-            s_.mit_config = {60, 5, 1.20};
+            s_.mit_config = {60, 5};
         } else {
             s_.mit_target = {0, 0, 2, .15, 0};
-            s_.mit_config = {40, 4, 1.11};
+            s_.mit_config = {40, 4};
         }
+        s_.mit_config.torque_limit = s_.mech.torque_limit_nm;
         s_.mit_config.r_phase = spec_.r_phase;
         s_.mit_config.ke_rotor = spec_.ke_rotor;
         s_.mit_config.v_bus = spec_.v_bus_nominal;
@@ -318,6 +327,9 @@ public:
         s_.rpm = dji::word(f, 2);
         s_.current = dji::word(f, 4) * spec_.amps / spec_.raw_current;
         measure();
+        // Feedback can resume even after disarm, when tick() no longer runs.
+        if ((no_response_s_ || s_.current_no_response) && responding())
+            clear_no_response();
         // If armed before the first encoder sample, hold its position unless an explicit target arrived.
         if (awaiting_position_)
             prime();
@@ -363,6 +375,18 @@ public:
         } else {
             auto limit = dji::amp_limit(s_);
             s_.command = s_.command_amps = std::clamp(out, -limit, limit);
+            if (s_.config.model == GM6020 && s_.measured) {
+                if (responding()) {
+                    clear_no_response();
+                } else if (std::abs(s_.command_amps) >= .3 && std::abs(s_.current) < .05 &&
+                           std::abs(s_.velocity) < .15) {
+                    no_response_s_ += dt;
+                    if (no_response_s_ >= .5)
+                        s_.current_no_response = true;
+                } else {
+                    no_response_s_ = 0;
+                }
+            }
             stage(tx, std::lround(s_.command * spec_.raw_current / spec_.amps));
         }
         s_.command_torque = s_.command_amps * s_.mech.kt_effective;
@@ -378,6 +402,7 @@ public:
         }
         if (faulted() || pending_stop_)
             return false;
+        clear_no_response();
         if (!enabled_) {
             prime();
             reason_.clear();
@@ -395,6 +420,7 @@ public:
         prime();
     }
     void on_disconnect() override {
+        clear_no_response();
         enabled_ = pending_stop_ = false;
         s_.measured = false;
         s_.error = 0;
@@ -408,6 +434,22 @@ public:
         auto c = std::any_cast<DjiCommand>(&cmd);
         if (!c)
             return false;
+        if (auto drive = std::get_if<DjiDriveMode>(c)) {
+            if (s_.config.model != GM6020 ||
+                (*drive != DjiDriveMode::Current && *drive != DjiDriveMode::Voltage))
+                return false;
+            if (*drive == s_.config.drive)
+                return true;
+            if (enabled_)
+                disarm("", true, tx); // Stage zero using the old slot.
+            s_.config.drive = *drive;
+            slot_ = dji_slot(s_.config);
+            s_.direct_unit = DjiDirectUnit::Native;
+            clear_no_response();
+            default_pid();
+            prime();
+            return true;
+        }
         if (auto t = std::get_if<DjiTuning>(c)) {
             auto full = s_.full_tuning;
             full.pos.kp = t->pos_kp;

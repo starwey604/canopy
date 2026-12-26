@@ -100,7 +100,7 @@ struct DjiTarget {
 };
 
 using DjiCommand = std::variant<DjiSetZero, DjiControlMode, DjiTarget, DjiTuning, DjiFullTuning, DjiMitTarget,
-                                DjiMitConfig, DjiMechConfig, DjiResetDefaults, DjiDirectUnit>;
+                                DjiMitConfig, DjiMechConfig, DjiResetDefaults, DjiDirectUnit, DjiDriveMode>;
 
 struct DjiState {
     DjiBindConfig config;
@@ -131,6 +131,7 @@ struct DjiState {
     double pos_ref{};        // effective position reference (rad)
     double vel_ref{};        // effective velocity reference (rad/s)
     int16_t raw_tx_cmd{};    // exact int16 staged onto CAN bus
+    bool current_no_response{false}; // GM6020 current command ignored; latched across disarm
 };
 std::shared_ptr<const IDeviceFamily> make_dji_rm_family();
 class VirtualDjiNode : public IVirtualBusNode {
