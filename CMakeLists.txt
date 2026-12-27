@@ -102,6 +102,9 @@ add_library(canopy_core STATIC
     src/devices/registry.cpp
     src/devices/dji_rm/dji_driver.cpp
     src/devices/dji_rm/dji_virtual.cpp
+    src/devices/lingkong/lingkong_codec.cpp
+    src/devices/lingkong/lingkong_driver.cpp
+    src/devices/lingkong/lingkong_virtual.cpp
     src/devices/damiao/damiao_driver.cpp
     src/devices/damiao/damiao_virtual.cpp
     src/core/astrial_usb_transport.cpp
@@ -151,6 +154,8 @@ if(CANOPY_BUILD_GUI)
         src/devices/ui_registry.cpp
         src/devices/dji_rm/dji_card.cpp
         src/devices/dji_rm/dji_detail_panel.cpp
+        src/devices/lingkong/lingkong_card.cpp
+        src/devices/lingkong/lingkong_detail_panel.cpp
         src/devices/damiao/damiao_card.cpp
         src/devices/damiao/damiao_detail_panel.cpp
         src/ui/dual_track_slider.cpp

@@ -1,4 +1,5 @@
 #include "canopy/session.h"
+#include "canopy/devices/lingkong.h"
 #include "canopy/devices/dji_rm.h"
 #include "canopy/gs_usb.h"
 #include "canopy/wisp_ext_client.h"
@@ -201,10 +202,11 @@ struct CanopySession::Impl {
         for (auto& [id, d] : drivers) {
             auto state = d->snapshot();
             auto claims = d->claimed_tx_slots();
+            auto rx = d->claimed_rx_ids();
             s.devices.push_back({id, std::string(d->family_id()), std::string(d->model()),
                                  std::string(d->name()), d->binding_summary(), d->enabled(), d->faulted(),
                                  std::string(d->disarmed_reason()), std::string(d->fault_text()), state,
-                                 d->telemetry_stream(), {claims.begin(), claims.end()}});
+                                 d->telemetry_stream(), {claims.begin(), claims.end()}, {rx.begin(), rx.end()}});
             if (d->family_id() == "damiao") {
                 auto& m = *std::static_pointer_cast<const DamiaoState>(state);
                 s.motors.push_back({id, m.name, m.profile, m.tx_id, m.rx_id, m.enabled, m.disarmed_reason,
@@ -1335,8 +1337,12 @@ uint64_t CanopySession::bind_device(std::string_view family_id, std::string name
         auto driver = family->create(std::move(name), config);
         require(driver && driver->family_id() == family_id, "Invalid device driver");
         driver->configure_bus(p.s.config.fd);
-        if (!p.s.connected && family_id == "damiao")
+        if (!p.s.connected && (family_id == "damiao" || family_id == "lingkong"))
             driver->on_disconnect();
+        if (family_id == "lingkong") {
+            auto m = std::static_pointer_cast<const LingKongState>(driver->snapshot());
+            require(lingkong_binding_error(p.s.devices, m->binding).empty(), "LingKong ID conflict");
+        }
         if (family_id == "damiao") {
             auto m = std::static_pointer_cast<const DamiaoState>(driver->snapshot());
             require(damiao_binding_error(p.s.devices, {m->tx_id, m->rx_id}).empty(), "Damiao ID conflict");
@@ -1403,10 +1409,14 @@ bool CanopySession::send_device_command(uint64_t id, std::any cmd) {
                 require(damiao_binding_error(impl_->s.devices, address, id).empty(), "Damiao ID conflict");
             }
         }
-        if (!impl_->s.connected && (drive || (dm && std::holds_alternative<DamiaoSwitchMode>(*dm)))) {
+        auto* lk = std::any_cast<LingKongCommand>(&cmd);
+        bool preview = lk && (std::holds_alternative<LingKongControlMode>(*lk) ||
+                              std::holds_alternative<LingKongConfig>(*lk));
+        if (!impl_->s.connected && (preview || drive || (dm && std::holds_alternative<DamiaoSwitchMode>(*dm)))) {
             auto& driver = *impl_->drivers.at(id);
             auto bus = impl_->context();
-            require((drive || driver.family_id() == "damiao") && driver.apply_command(cmd, bus),
+            require((drive || driver.family_id() == (preview ? "lingkong" : "damiao")) &&
+                        driver.apply_command(cmd, bus),
                     "Invalid preview");
             return;
         }

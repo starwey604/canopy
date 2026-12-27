@@ -1,4 +1,5 @@
 #include "canopy/ui/device_ui.h"
+#include "lingkong/lingkong_ui.h"
 namespace canopy::ui {
 std::shared_ptr<const IDeviceUiPlugin> make_damiao_ui();
 std::shared_ptr<const IDeviceUiPlugin> make_dji_rm_ui();
@@ -18,6 +19,7 @@ const DeviceUiRegistry& default_device_ui_registry() {
         DeviceUiRegistry reg;
         reg.register_plugin(make_damiao_ui());
         reg.register_plugin(make_dji_rm_ui());
+        reg.register_plugin(make_lingkong_ui());
         return reg;
     }();
     return r;

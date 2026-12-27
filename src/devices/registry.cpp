@@ -1,5 +1,6 @@
 #include "canopy/devices/dji_rm.h"
 #include "canopy/devices/damiao.h"
+#include "canopy/devices/lingkong.h"
 #include <algorithm>
 #include <utility>
 namespace canopy {
@@ -67,6 +68,7 @@ const DeviceRegistry& default_device_registry() {
     static const auto registry = [] {
         DeviceRegistry r;
         r.register_family(make_dji_rm_family());
+        r.register_family(make_lingkong_family());
         r.register_family(make_damiao_family());
         return r;
     }();

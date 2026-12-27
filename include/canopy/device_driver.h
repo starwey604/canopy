@@ -70,6 +70,7 @@ struct DeviceInstanceSnapshot {
     std::shared_ptr<const void> state;
     std::shared_ptr<const TelemetryStream> telemetry;
     std::vector<TxSlotClaim> claimed_tx_slots;
+    std::vector<uint32_t> claimed_rx_ids{};
 };
 
 // All callbacks are serialized on the session worker. RX and tick should

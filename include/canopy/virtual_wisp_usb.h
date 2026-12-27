@@ -16,6 +16,7 @@ public:
     void add_node(std::unique_ptr<IVirtualBusNode>);
     void transmit(const CanFrame&, const IVirtualBusNode::Emit&);
     void poll_periodic(double now_s, const IVirtualBusNode::Emit&);
+    bool inject_lingkong_fault(uint8_t node_id, uint16_t error_mask);
     bool inject_dji_fault(uint32_t rx_id, uint8_t error_code);
     bool set_dji_gm6020_mode(uint8_t id, DjiDriveMode mode);
     uint64_t dji_voltage_warnings() const;

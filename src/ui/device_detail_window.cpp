@@ -1,4 +1,5 @@
 #include "canopy/ui/device_detail_window.h"
+#include "canopy/devices/lingkong.h"
 #include "canopy/ui/waveform_widget.h"
 #include "widgets.h"
 
@@ -122,6 +123,11 @@ void DeviceDetailWindow::update(const SessionSnapshot& snap, const DeviceInstanc
     if (dev.family_id == "damiao") {
         auto& m = *std::static_pointer_cast<const DamiaoState>(dev.state);
         can_enable &= !m.mode_uncertain && !m.param_op.active;
+    }
+    if (dev.family_id == "lingkong") {
+        auto& m = *std::static_pointer_cast<const LingKongState>(dev.state);
+        can_enable &= !m.calibrating && !m.rebooting && m.anchored && !m.pending &&
+                      m.detected_protocol != LingKongProtocol::Auto;
     }
     enable_btn_.set_sensitive(online && (dev.enabled || can_enable));
     estop_btn_.set_sensitive(online);

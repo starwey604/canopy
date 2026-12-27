@@ -1,4 +1,5 @@
 #include "canopy/devices/damiao.h"
+#include "canopy/lingkong_codec.h"
 #include <algorithm>
 #include <format>
 #include <limits>
@@ -14,6 +15,8 @@ std::string damiao_binding_error(std::span<const DeviceInstanceSnapshot> devices
         for (auto slot : dev.claimed_tx_slots)
             if (address.claims(slot.can_id))
                 return std::format("TX 0x{:03X} 已由 {} 占用", slot.can_id, dev.name);
+        if (dev.family_id == "lingkong" && std::ranges::contains(dev.claimed_rx_ids, mst))
+            return std::format("RX 0x{:03X} 已由 {} 占用", mst, dev.name);
         if (dev.family_id != "damiao")
             continue;
         auto& m = *std::static_pointer_cast<const DamiaoState>(dev.state);
@@ -564,8 +567,9 @@ public:
                                               *std::static_pointer_cast<const DamiaoBindConfig>(c));
     }
     void probe_rx(const CanFrame& f, std::vector<DiscoveryCandidate>& out) const override {
-        // DJI rotor bytes can accidentally satisfy MIT's weak nibble signature.
-        if (f.id == 0x7ff || (f.id >= 0x201 && f.id <= 0x20b) || !looks_like_damiao_feedback(f))
+        // DJI rotor bytes and LingKong opcodes can satisfy MIT's weak nibble signature.
+        if ((lk::valid_frame(f) && lk::known_command(f.data[0])) ||
+            f.id == 0x7ff || (f.id >= 0x201 && f.id <= 0x20b) || !looks_like_damiao_feedback(f))
             return;
         auto id = f.data[0] & 15u;
         for (auto& c : out)
