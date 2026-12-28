@@ -1,7 +1,13 @@
 #pragma once
 #include "canopy/socketcan_backend.h"
 #include "canopy/slcan_backend.h"
+#if CANOPY_HAS_VIRTUAL_BACKEND
 #include "canopy/virtual_wisp_usb.h"
+#else
+namespace canopy {
+class VirtualWispUsbDevice;
+}
+#endif
 #include <wisp_ext.h>
 #include "canopy/devices/damiao.h"
 #include <functional>

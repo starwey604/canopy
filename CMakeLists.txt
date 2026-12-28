@@ -13,6 +13,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(CANOPY_BUILD_GUI "Build the GTKmm workbench" ON)
 option(CANOPY_BUILD_TESTS "Build Canopy tests" ON)
 option(CANOPY_BUILD_UI_TESTS "Include GTK tests when building the GUI and tests" ON)
+option(CANOPY_ENABLE_VIRTUAL_ADAPTERS "Include virtual demo adapters in the workbench" OFF)
+set(CANOPY_HAS_VIRTUAL_BACKEND OFF)
+if(CANOPY_ENABLE_VIRTUAL_ADAPTERS OR CANOPY_BUILD_TESTS)
+    set(CANOPY_HAS_VIRTUAL_BACKEND ON)
+endif()
+
 set(CANOPY_ASTRIAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../astrial" CACHE PATH "Astrial source checkout")
 set(CANOPY_WIRELINK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../wirelink" CACHE PATH "Wirelink source checkout")
 set(CANOPY_WISP_EXT_SCHEMA "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wisp_ext.wl" CACHE FILEPATH "WispCAN schema")
@@ -72,11 +78,6 @@ if(NOT TARGET Wirelink::cpp_usb_ctrl)
         find_package(Wirelink CONFIG REQUIRED COMPONENTS cpp_usb_ctrl)
     endif()
 endif()
-if(IS_DIRECTORY "${CANOPY_WIRELINK_DIR}")
-    set(ctrl_root "${CANOPY_WIRELINK_DIR}")
-else()
-    set(ctrl_root "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wirelink")
-endif()
 
 wirelink_wlc_generate(TARGET canopy_wisp_protocol SCHEMA "${CANOPY_WISP_EXT_SCHEMA}" ALL_NODES)
 # Keep static handler definitions in the same archive as their callers. A codec-only
@@ -84,12 +85,6 @@ wirelink_wlc_generate(TARGET canopy_wisp_protocol SCHEMA "${CANOPY_WISP_EXT_SCHE
 target_sources(canopy_wisp_protocol PRIVATE src/core/wisp_device_hooks.cpp)
 target_include_directories(canopy_wisp_protocol PUBLIC include)
 canopy_target(canopy_wisp_protocol)
-
-set(ctrl_src "${ctrl_root}/adapters/zephyr/usb_ctrl/src")
-add_library(canopy_wisp_ctrl_device STATIC "${ctrl_src}/protocol.c")
-target_include_directories(canopy_wisp_ctrl_device PUBLIC "${ctrl_src}")
-target_link_libraries(canopy_wisp_ctrl_device PUBLIC Wirelink::packet_port Wirelink::wire)
-canopy_target(canopy_wisp_ctrl_device)
 
 set(profile "${CMAKE_CURRENT_SOURCE_DIR}/assets/profiles/damiao_dm4310.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${profile}")
@@ -101,20 +96,14 @@ add_library(canopy_core STATIC
     src/core/telemetry.cpp
     src/devices/registry.cpp
     src/devices/dji_rm/dji_driver.cpp
-    src/devices/dji_rm/dji_virtual.cpp
     src/devices/lingkong/lingkong_codec.cpp
     src/devices/lingkong/lingkong_driver.cpp
-    src/devices/lingkong/lingkong_virtual.cpp
     src/devices/robstride/robstride_codec.cpp
     src/devices/robstride/robstride_driver.cpp
-    src/devices/robstride/robstride_virtual.cpp
     src/devices/damiao/damiao_driver.cpp
-    src/devices/damiao/damiao_virtual.cpp
     src/core/astrial_usb_transport.cpp
     src/core/socketcan_backend.cpp
     src/core/slcan_backend.cpp
-    src/core/virtual_can_bus.cpp
-    src/core/virtual_wisp_usb.cpp
     src/core/gs_usb_client.cpp
     src/core/wisp_ext_client.cpp
     src/core/ota_image.cpp
@@ -122,9 +111,33 @@ add_library(canopy_core STATIC
     src/devices/damiao/damiao_codec.cpp)
 target_include_directories(canopy_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(canopy_core PUBLIC include)
+target_compile_definitions(canopy_core PUBLIC
+    CANOPY_ENABLE_VIRTUAL_ADAPTERS=$<BOOL:${CANOPY_ENABLE_VIRTUAL_ADAPTERS}>
+    CANOPY_HAS_VIRTUAL_BACKEND=$<BOOL:${CANOPY_HAS_VIRTUAL_BACKEND}>)
 target_link_libraries(canopy_core
     PUBLIC canopy_wisp_protocol Wirelink::cpp_usb_ctrl Threads::Threads
-    PRIVATE OnePID::OnePID wispcan::wispcan canopy_wisp_ctrl_device astrial::usb astrial::serial nlohmann_json::nlohmann_json)
+    PRIVATE OnePID::OnePID wispcan::wispcan astrial::usb astrial::serial nlohmann_json::nlohmann_json)
+if(CANOPY_HAS_VIRTUAL_BACKEND)
+    if(IS_DIRECTORY "${CANOPY_WIRELINK_DIR}")
+        set(ctrl_root "${CANOPY_WIRELINK_DIR}")
+    else()
+        set(ctrl_root "${CMAKE_CURRENT_SOURCE_DIR}/third_party/wirelink")
+    endif()
+    set(ctrl_src "${ctrl_root}/adapters/zephyr/usb_ctrl/src")
+    add_library(canopy_wisp_ctrl_device STATIC "${ctrl_src}/protocol.c")
+    target_include_directories(canopy_wisp_ctrl_device PUBLIC "${ctrl_src}")
+    target_link_libraries(canopy_wisp_ctrl_device PUBLIC Wirelink::packet_port Wirelink::wire)
+    canopy_target(canopy_wisp_ctrl_device)
+
+    target_sources(canopy_core PRIVATE
+        src/core/virtual_can_bus.cpp
+        src/core/virtual_wisp_usb.cpp
+        src/devices/dji_rm/dji_virtual.cpp
+        src/devices/lingkong/lingkong_virtual.cpp
+        src/devices/robstride/robstride_virtual.cpp
+        src/devices/damiao/damiao_virtual.cpp)
+    target_link_libraries(canopy_core PRIVATE canopy_wisp_ctrl_device)
+endif()
 canopy_target(canopy_core)
 if(WIN32)
     target_link_libraries(canopy_core PRIVATE winmm)

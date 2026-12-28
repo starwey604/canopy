@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <map>
 #include <thread>
@@ -80,7 +81,9 @@ bool same_version(image_version_t a, image_version_t b) {
 // publication and trace access never wait for a control transfer.
 struct CanopySession::Impl {
     std::shared_ptr<IUsbTransport> usb;
+#if CANOPY_HAS_VIRTUAL_BACKEND
     std::shared_ptr<VirtualUsbTransport> demos;
+#endif
     std::shared_ptr<ISocketCanBackend> socket;
     std::shared_ptr<ISlcanBackend> slcan;
     std::shared_ptr<IUsbDeviceHandle> handle;
@@ -136,11 +139,10 @@ struct CanopySession::Impl {
     std::optional<DiagnosticSample> pending_diag;
     std::jthread diag_worker, worker;
 
-    Impl(std::shared_ptr<IUsbTransport> u, std::shared_ptr<VirtualWispUsbDevice> demo,
+    Impl(std::shared_ptr<IUsbTransport> u, [[maybe_unused]] std::shared_ptr<VirtualWispUsbDevice> demo,
          std::shared_ptr<ISocketCanBackend> sock, size_t cap, std::shared_ptr<ISlcanBackend> serial,
          DeviceRegistry reg)
         : usb(u ? u : std::make_shared<AstrialUsbTransport>()),
-          demos(std::dynamic_pointer_cast<VirtualUsbTransport>(usb)),
           socket(sock ? sock : std::make_shared<SocketCanBackend>()),
           slcan(serial ? std::move(serial)
                 : u    ? nullptr
@@ -149,19 +151,28 @@ struct CanopySession::Impl {
         history.resize(cap);
         incoming.reserve(8192);
         batch.reserve(8192);
+#if CANOPY_HAS_VIRTUAL_BACKEND
+        demos = std::dynamic_pointer_cast<VirtualUsbTransport>(usb);
+        if (!demos && demo)
+            demos = std::make_shared<VirtualUsbTransport>(std::move(demo));
+#if CANOPY_ENABLE_VIRTUAL_ADAPTERS
         if (!demos)
-            demos =
-                demo ? std::make_shared<VirtualUsbTransport>(demo) : std::make_shared<VirtualUsbTransport>();
+            demos = std::make_shared<VirtualUsbTransport>();
+#endif
+#endif
         publish();
         diag_worker = std::jthread([this](std::stop_token stop) { poll_diagnostics(stop); });
         worker = std::jthread([this] { run(); });
         worker_id = worker.get_id();
     }
     std::vector<AdapterDescriptor> enumerate() const {
-        auto list = demos->enumerate();
+        std::vector<AdapterDescriptor> list;
+#if CANOPY_HAS_VIRTUAL_BACKEND
+        if (demos && demos != usb)
+            list = demos->enumerate();
+#endif
         auto append = [&](auto other) { list.insert(list.end(), other.begin(), other.end()); };
-        if (usb != demos)
-            append(usb->enumerate());
+        append(usb->enumerate());
         append(socket->enumerate());
         if (slcan)
             append(slcan->enumerate());
@@ -193,9 +204,13 @@ struct CanopySession::Impl {
         return list;
     }
     void release_gates() {
+#if CANOPY_HAS_VIRTUAL_BACKEND
+        if (!demos)
+            return;
         for (auto id : {"virtual://wispcan-fd", "virtual://generic-gsusb"})
             if (auto d = demos->device(id))
                 d->gate().release_all();
+#endif
     }
     void publish() {
         s.devices.clear();
@@ -862,7 +877,11 @@ struct CanopySession::Impl {
                     ext = std::make_unique<WispExtClient>(adapter.vid, adapter.pid, adapter.serial,
                                                           adapter.wisp_ext_interface);
             } else {
-                handle = (demos->device(id) ? demos : usb)->open(id);
+#if CANOPY_HAS_VIRTUAL_BACKEND
+                handle = (demos && demos->device(id) ? demos : usb)->open(id);
+#else
+                handle = usb->open(id);
+#endif
                 require(bool(handle), "Cannot claim USB adapter; check kernel driver or permissions");
                 gs = std::make_unique<GsUsbClient>(handle);
                 s.adapter.supports_fd = gs->limits().base.feature & gs::Fd;
@@ -1228,8 +1247,13 @@ CanopySession::CanopySession(std::shared_ptr<IUsbTransport> u, std::shared_ptr<V
                                    std::move(reg))) {}
 CanopySession::~CanopySession() { request_shutdown(); }
 std::vector<AdapterDescriptor> CanopySession::enumerate_adapters() const { return impl_->enumerate(); }
-std::shared_ptr<VirtualWispUsbDevice> CanopySession::virtual_device(const std::string& id) const {
-    return impl_->demos->device(id);
+std::shared_ptr<VirtualWispUsbDevice>
+CanopySession::virtual_device([[maybe_unused]] const std::string& id) const {
+#if CANOPY_HAS_VIRTUAL_BACKEND
+    if (impl_->demos)
+        return impl_->demos->device(id);
+#endif
+    return nullptr;
 }
 bool CanopySession::connect(const std::string& id, CanBitrateConfig cfg) {
     auto& p = *impl_;

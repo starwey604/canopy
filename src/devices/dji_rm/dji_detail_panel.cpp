@@ -68,11 +68,14 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
     Loop pos_, vel_;
     Gtk::Button reset_{"恢复默认参数"}, zero_{"设零"}, enable_{"使能"};
     Field kp_, kd_, tau_, r_, ke_, bus_;
-    Gtk::Label angles_, temp_, error_, warnings_, feedback_;
+    Gtk::Label angles_, temp_, error_, feedback_;
+#if CANOPY_HAS_VIRTUAL_BACKEND
+    Gtk::Label warnings_;
     Gtk::Box tools_{Gtk::Orientation::VERTICAL, 6};
     Gtk::DropDown* choice_{};
     std::vector<uint8_t> codes_;
     std::shared_ptr<VirtualWispUsbDevice> virtual_;
+#endif
     bool voltage() const { return dji::voltage(s_.config); }
     double max_output() const { return voltage() ? dji::voltage_raw : spec_.amps; }
     void section(Gtk::Box& body, const char* title) {
@@ -279,6 +282,7 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         row.append(zero_);
         row.append(enable_);
         b.append(row);
+#if CANOPY_HAS_VIRTUAL_BACKEND
         auto m = s_.config.model;
         std::vector<Glib::ustring> labels;
         if (m == GM6020)
@@ -327,6 +331,7 @@ class DjiDetailPanel final : public DeviceDetailPanelBase {
         if (m == GM6020)
             tools_.append(warnings_);
         b.append(tools_);
+#endif
     }
     void sync_fields(const DjiState& state) {
         syncing_ = true;
@@ -425,6 +430,7 @@ public:
                      : s.measured ? std::format("DATA[7]  0x{:02X} · {}", s.error, dji_error(m, s.error))
                                   : "DATA[7] —");
         pill(error_, dev.faulted ? "err" : "idle");
+#if CANOPY_HAS_VIRTUAL_BACKEND
         auto k = snap.adapter.kind;
         bool simulated =
             snap.connected && (k == BackendKind::VirtualWispCanFd || k == BackendKind::VirtualGenericGsUsb);
@@ -432,6 +438,7 @@ public:
         tools_.set_visible(bool(virtual_));
         if (virtual_ && m == GM6020)
             text(warnings_, std::format("电压误发警告：{}", virtual_->dji_voltage_warnings()));
+#endif
     }
 };
 } // namespace

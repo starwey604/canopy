@@ -127,6 +127,7 @@ DiagnosticsPanel::DiagnosticsPanel(CanopySession& session, const std::function<v
     identify_.signal_clicked().connect([this] { session_.identify_device(); });
     body.append(hw);
     body.append(host);
+#if CANOPY_HAS_VIRTUAL_BACKEND
     faults_.append(label("虚拟故障注入", "canopy-section"));
     auto& inject = box(4);
     auto& overflow = *Gtk::make_managed<Gtk::Button>("注入 RX 溢出 (+5)");
@@ -153,6 +154,7 @@ DiagnosticsPanel::DiagnosticsPanel(CanopySession& session, const std::function<v
             session_.connect(s.adapter.id, s.config);
         }
     });
+#endif
     auto& heading = label("一体化 MCUboot OTA", "canopy-heading");
     heading.set_margin_top(6);
     body.append(heading);
@@ -196,6 +198,7 @@ DiagnosticsPanel::DiagnosticsPanel(CanopySession& session, const std::function<v
     ota_.append(actions);
     body.append(ota_);
     choose_.signal_clicked().connect([this] { choose(); });
+#if CANOPY_HAS_VIRTUAL_BACKEND
     generate_.signal_clicked().connect([this] {
         auto s = session_.snapshot();
         if (!session_.virtual_device(s.adapter.id))
@@ -210,6 +213,7 @@ DiagnosticsPanel::DiagnosticsPanel(CanopySession& session, const std::function<v
         inspect("Virtual WispCAN · " + version_text(v) + ".bin",
                 build_synthetic_mcuboot_image(v.major, v.minor, v.revision, v.build_num + 1, 32768));
     });
+#endif
     start_.signal_clicked().connect([this] {
         auto s = session_.snapshot();
         if (valid_ && s.adapter.id == adapter_id_ && s.has_wisp_ext && !upgrading(s)) {

@@ -450,9 +450,12 @@ void BusView::update(const SessionSnapshot& s) {
         inspect(); // Aggregate items change in place; trace items are immutable.
     }
     cached_.set_visible(pause_.get_active());
-    text(empty_, !s.connected      ? "从左上角连接适配器，或选择 Virtual WispCAN FD (Demo) 体验虚拟总线"
-                 : filter_.empty() ? "等待 CAN 帧…"
-                                   : "无匹配帧");
+#if CANOPY_ENABLE_VIRTUAL_ADAPTERS
+    constexpr auto disconnected = "从左上角连接适配器，或选择 Virtual WispCAN FD (Demo) 体验虚拟总线";
+#else
+    constexpr auto disconnected = "从左上角选择并连接 CAN 适配器";
+#endif
+    text(empty_, !s.connected ? disconnected : filter_.empty() ? "等待 CAN 帧…" : "无匹配帧");
     empty_state_.set_visible(!model_->get_n_items());
 }
 } // namespace canopy::ui

@@ -36,6 +36,17 @@ struct TestSocket final : ISocketCanBackend {
     }
 };
 int main() try {
+    {
+        CanopySession defaults;
+        const auto adapters = defaults.enumerate_adapters();
+        auto has = [&](BackendKind kind) {
+            return std::ranges::contains(adapters, kind, &AdapterDescriptor::kind);
+        };
+        constexpr bool enabled = CANOPY_ENABLE_VIRTUAL_ADAPTERS;
+        CHECK(has(BackendKind::VirtualWispCanFd) == enabled);
+        CHECK(has(BackendKind::VirtualGenericGsUsb) == enabled);
+        CHECK((defaults.virtual_device("virtual://wispcan-fd") != nullptr) == enabled);
+    }
     auto transport = std::make_shared<VirtualUsbTransport>();
     auto d = transport->device();
     d->set_telemetry_hz(0);

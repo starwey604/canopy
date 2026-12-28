@@ -5,6 +5,15 @@ workbench and the tests can run without a USB adapter or motor.
 
 ## Try the virtual workbench
 
+Both demo adapters are off by default. Enable them at configure time, then
+rebuild and launch Canopy:
+
+```sh
+cmake -S . -B build -DCANOPY_ENABLE_VIRTUAL_ADAPTERS=ON
+cmake --build build --target Canopy
+./build/Canopy
+```
+
 1. Open **未连接 · 选择适配器**, choose **Virtual WispCAN FD (Demo)** and
    click **连接**. **总线** starts in ID aggregation. Right-click a row to
    prepare a transmission, configure a periodic slot or prefill a binding.
@@ -190,13 +199,23 @@ cmake --build build-headless
 ctest --test-dir build-headless --output-on-failure
 ```
 
-All three build options default to ON. Set `CANOPY_BUILD_UI_TESTS=OFF` to keep
-the GUI but omit its GTK tests, or `CANOPY_BUILD_TESTS=OFF` to omit all tests.
+## Build options
+
+- `-DCANOPY_ENABLE_VIRTUAL_ADAPTERS=ON` (default `OFF`) adds **Virtual WispCAN FD (Demo)**
+  and **Virtual Generic gs_usb** to the workbench and other default sessions.
+- `-DCANOPY_BUILD_GUI=OFF` (default `ON`) omits the workbench and GTK dependencies.
+- `-DCANOPY_BUILD_TESTS=OFF` (default `ON`) omits all tests.
+- `-DCANOPY_BUILD_UI_TESTS=OFF` (default `ON`) omits just the GTK tests.
+
+Tests use the virtual backend through explicit injection without enabling the
+demo adapters in the workbench. Turning off both tests and demo adapters
+excludes the virtual backend from the build.
 
 ## Using the session API
 
 Link `canopy_core` and include [canopy/session.h](include/canopy/session.h).
-For a hardware-free session, inject the virtual transport:
+When the virtual backend is built, inject the virtual transport for a
+hardware-free session:
 
 ```cpp
 auto usb = std::make_shared<canopy::VirtualUsbTransport>();
@@ -260,7 +279,7 @@ example, including cancellation at a deterministic chunk boundary and shutdown.
   codec-only client can link it. After binding, attach one `WispDeviceHooks`
   per node and keep its handler alive through close. Serialize each node's
   owner operations; independent nodes can run concurrently.
-- **canopy_wisp_ctrl_device** builds the real device-side EP0 state machine as
+- **canopy_wisp_ctrl_device** (virtual backend only) builds the device-side EP0 state machine as
   portable C11. [test_smoke](tests/test_smoke.cpp) pairs it with injected USB
   transfers for two simultaneous host/device sessions.
 - **canopy_ui** embeds the stylesheet, symbolic icons and

@@ -95,6 +95,8 @@ void AdapterPopover::enumerate() {
                                                                   : "";
         names.emplace_back(prefix + d.display_name);
     }
+    if (list_.empty())
+        names.emplace_back("未检测到 CAN 适配器");
     adapter_.set_model(Gtk::StringList::create(names));
     adapter_.set_selected(selected);
     update(s);
@@ -109,7 +111,7 @@ void AdapterPopover::update(const SessionSnapshot& s) {
         if (!fd_capable)
             fd_.set_active(false);
     }
-    adapter_.set_sensitive(edit);
+    adapter_.set_sensitive(edit && !list_.empty());
     refresh_.set_sensitive(edit);
     nominal_.set_sensitive(edit);
     nominal_sp_.set_sensitive(edit && !slcan);
