@@ -1,5 +1,6 @@
 #include "canopy/ui/device_detail_window.h"
 #include "canopy/devices/lingkong.h"
+#include "canopy/devices/robstride.h"
 #include "canopy/ui/waveform_widget.h"
 #include "widgets.h"
 
@@ -128,6 +129,10 @@ void DeviceDetailWindow::update(const SessionSnapshot& snap, const DeviceInstanc
         auto& m = *std::static_pointer_cast<const LingKongState>(dev.state);
         can_enable &= !m.calibrating && !m.rebooting && m.anchored && !m.pending &&
                       m.detected_protocol != LingKongProtocol::Auto;
+    }
+    if (dev.family_id == "robstride") {
+        auto& m = *std::static_pointer_cast<const RobStrideState>(dev.state);
+        can_enable &= m.synced && !m.pending;
     }
     enable_btn_.set_sensitive(online && (dev.enabled || can_enable));
     estop_btn_.set_sensitive(online);

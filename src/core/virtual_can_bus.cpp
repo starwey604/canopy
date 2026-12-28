@@ -1,16 +1,24 @@
 #include "canopy/virtual_wisp_usb.h"
 #include "canopy/devices/damiao.h"
 #include "canopy/devices/lingkong.h"
+#include "canopy/devices/robstride.h"
 namespace canopy {
 VirtualCanBus::VirtualCanBus(unsigned hz) {
     add_node(make_virtual_damiao_node(hz));
     add_node(make_virtual_dji_bus_node(hz));
     add_node(make_virtual_lingkong_bus_node());
+    add_node(make_virtual_robstride_bus_node());
 }
 void VirtualCanBus::add_node(std::unique_ptr<IVirtualBusNode> node) {
     if (!node)
         throw std::invalid_argument("Missing virtual node");
     nodes_.push_back(std::move(node));
+}
+bool VirtualCanBus::inject_robstride_fault(uint8_t id, uint32_t fault, uint32_t warning) {
+    for (auto& n : nodes_)
+        if (auto* d = dynamic_cast<VirtualRobStrideBusNode*>(n.get()); d && d->inject_fault(id, fault, warning))
+            return true;
+    return false;
 }
 bool VirtualCanBus::inject_lingkong_fault(uint8_t node_id, uint16_t error_mask) {
     for (auto& n : nodes_)

@@ -407,11 +407,11 @@ headerbar.canopy-bar .canopy-detail-actions button { min-width: 58px; }
 .canopy .canopy-dji checkbutton.canopy-dirty label { color: var(--accent-ink); }
 .canopy .canopy-dji expander > title { font-weight: 600; padding: 5px 0; }
 
-/* LingKong scan results and narrow parameter sidebar */
+/* LingKong and RobStride scan results and narrow parameter sidebar */
 .canopy .canopy-error-text { color: var(--err); }
-.canopy button.canopy-lk-node { border-radius: 16px; color: var(--accent-ink); background: var(--tint); }
-.canopy button.canopy-lk-node:hover { border-color: var(--accent); }
-.canopy .canopy-lk-panel button { padding: 2px 6px; }
-.canopy .canopy-lk-panel spinbutton button { padding: 1px 2px; }
-.canopy .canopy-lk-panel expander > title { font-weight: 600; padding: 4px 0; }
-.canopy .canopy-lk-panel .canopy-dirty { border-color: var(--accent); }
+.canopy button.canopy-lk-node, .canopy button.canopy-rs-node { border-radius: 16px; color: var(--accent-ink); background: var(--tint); }
+.canopy button.canopy-lk-node:hover, .canopy button.canopy-rs-node:hover { border-color: var(--accent); }
+.canopy .canopy-lk-panel button, .canopy .canopy-rs-panel button { padding: 2px 6px; }
+.canopy .canopy-lk-panel spinbutton button, .canopy .canopy-rs-panel spinbutton button { padding: 1px 2px; }
+.canopy .canopy-lk-panel expander > title, .canopy .canopy-rs-panel expander > title { font-weight: 600; padding: 4px 0; }
+.canopy .canopy-lk-panel .canopy-dirty, .canopy .canopy-rs-panel .canopy-dirty { border-color: var(--accent); }

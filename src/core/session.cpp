@@ -1,5 +1,6 @@
 #include "canopy/session.h"
 #include "canopy/devices/lingkong.h"
+#include "canopy/devices/robstride.h"
 #include "canopy/devices/dji_rm.h"
 #include "canopy/gs_usb.h"
 #include "canopy/wisp_ext_client.h"
@@ -314,8 +315,16 @@ struct CanopySession::Impl {
             registry.probe_rx(f, candidates);
             row.decoded_summary.clear();
             bool decoded = false;
-            for (auto& [id, d] : drivers)
+            for (auto& [id, d] : drivers) {
+                bool armed = d->enabled();
                 decoded |= d->on_rx_frame(f, row.decoded_summary);
+                // RX can trip protection between deadlines, even on a 50 ms control period.
+                if (armed && !d->enabled() && d->faulted() && d->family_id() == "robstride") {
+                    auto stop = context(true);
+                    d->disarm("电机故障已保护", true, stop);
+                    require(stop.flush(), "RobStride protection stop failed");
+                }
+            }
             if (!decoded)
                 registry.decode_frame_summary(f, row.decoded_summary);
         } else if (f.source == FrameSource::HostTx) {
@@ -1337,8 +1346,12 @@ uint64_t CanopySession::bind_device(std::string_view family_id, std::string name
         auto driver = family->create(std::move(name), config);
         require(driver && driver->family_id() == family_id, "Invalid device driver");
         driver->configure_bus(p.s.config.fd);
-        if (!p.s.connected && (family_id == "damiao" || family_id == "lingkong"))
+        if (!p.s.connected && (family_id == "damiao" || family_id == "lingkong" || family_id == "robstride"))
             driver->on_disconnect();
+        if (family_id == "robstride") {
+            auto m = std::static_pointer_cast<const RobStrideState>(driver->snapshot());
+            require(robstride_binding_error(p.s.devices, m->binding).empty(), "RobStride ID conflict");
+        }
         if (family_id == "lingkong") {
             auto m = std::static_pointer_cast<const LingKongState>(driver->snapshot());
             require(lingkong_binding_error(p.s.devices, m->binding).empty(), "LingKong ID conflict");
@@ -1407,6 +1420,22 @@ bool CanopySession::send_device_command(uint64_t id, std::any cmd) {
                 else
                     continue;
                 require(damiao_binding_error(impl_->s.devices, address, id).empty(), "Damiao ID conflict");
+            }
+        }
+        auto* rs = std::any_cast<RobStrideCommand>(&cmd);
+        if (rs) {
+            auto& driver = *impl_->drivers.at(id);
+            require(driver.family_id() == "robstride", "Invalid device");
+            if (auto change = std::get_if<RobStrideSetCanId>(rs)) {
+                auto next = std::static_pointer_cast<const RobStrideState>(driver.snapshot())->binding;
+                next.motor_id = change->new_id;
+                require(robstride_binding_error(impl_->s.devices, next, id).empty(), "RobStride ID conflict");
+            }
+            if (!impl_->s.connected && (std::holds_alternative<RobStrideControlMode>(*rs) ||
+                                        std::holds_alternative<RobStrideConfig>(*rs))) {
+                auto bus = impl_->context();
+                require(driver.apply_command(cmd, bus), "Invalid preview");
+                return;
             }
         }
         auto* lk = std::any_cast<LingKongCommand>(&cmd);
