@@ -39,6 +39,7 @@ void check_header(DeviceDetailWindow& window) {
 int main() try {
     if (!gtk_init_check())
         return 77;
+    gtk_test::isolate_settings();
     auto app = Gtk::Application::create("org.wispcan.canopy.robstride", Gio::Application::Flags::NON_UNIQUE);
     CHECK(app->register_application());
     auto session = std::make_shared<CanopySession>(std::make_shared<VirtualUsbTransport>());

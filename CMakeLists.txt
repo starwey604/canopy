@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 include(cmake/CheckToolchain.cmake)
 project(Canopy VERSION 0.1.0 LANGUAGES C CXX)
+include(cmake/MsvcShowIncludes.cmake)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -177,7 +178,9 @@ if(CANOPY_BUILD_GUI)
         src/devices/damiao/damiao_card.cpp
         src/devices/damiao/damiao_detail_panel.cpp
         src/ui/dual_track_slider.cpp
-        src/ui/diagnostics_panel.cpp
+        src/ui/adapter_view.cpp
+        src/ui/app_settings.cpp
+        src/ui/theme.cpp
         "${resources}")
     target_link_libraries(canopy_ui PUBLIC canopy_core PkgConfig::GTKMM)
     target_compile_definitions(canopy_ui PRIVATE CANOPY_FIRMWARE_TREE="${CMAKE_CURRENT_SOURCE_DIR}/../wispcan")

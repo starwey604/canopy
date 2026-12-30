@@ -88,4 +88,43 @@ inline void pill(Gtk::Widget& w, const std::string& state) {
     for (auto name : {"ok", "warn", "err", "wisp", "idle"})
         style(w, ("canopy-pill-" + std::string(name)).c_str(), state == name);
 }
+// A small colored status dot (Label "●") whose color follows the same states as pill().
+inline void dot(Gtk::Widget& w, const std::string& state) {
+    for (auto name : {"ok", "warn", "err", "wisp", "idle"})
+        style(w, ("canopy-dot-" + std::string(name)).c_str(), state == name);
+}
+inline void set_icon(Gtk::Button& b, const char* name) {
+    auto full = std::string("canopy-") + name + "-symbolic";
+    if (b.get_icon_name() != full)
+        b.set_icon_name(full);
+}
+template <class T = Gtk::Button>
+inline T& icon_button(const char* icon_name, const char* tooltip, const char* widget_name = nullptr) {
+    auto& b = *Gtk::make_managed<T>();
+    set_icon(b, icon_name);
+    b.set_tooltip_text(tooltip);
+    b.add_css_class("canopy-icon-button");
+    if (widget_name)
+        b.set_name(widget_name);
+    return b;
+}
+// Overall bus health for header/footer indicators: idle, ok, warn or err.
+inline const char* health_state(const SessionSnapshot& s) {
+    if (!s.connected)
+        return "idle";
+    if (s.diag.can_state == uint8_t(CanBusState::BusOff))
+        return "err";
+    return s.diag.can_state || s.diag.rx_overruns || s.host_rx_drops || s.diag.sched_tx_err ? "warn" : "ok";
+}
+inline const char* can_state_text(uint8_t state) {
+    constexpr const char* states[] = {"正常", "错误告警", "错误被动", "Bus-Off", "已停止"};
+    return state < 5 ? states[state] : "未知";
+}
+inline std::string rate_text(uint32_t bitrate) {
+    return bitrate >= 1000000 ? std::format("{:g}M", bitrate / 1e6) : std::format("{:g}k", bitrate / 1e3);
+}
+inline std::string frame_brief(const CanFrame& f) {
+    std::string kind = f.fd ? (f.brs ? "FD·BRS  " : "FD  ") : "";
+    return can_id(f) + "  " + kind + (f.dlc ? payload(f) : "—");
+}
 } // namespace canopy::ui

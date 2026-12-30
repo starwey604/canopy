@@ -25,13 +25,15 @@ DevicesView::DevicesView(CanopySession& session, ModalDialogHost& modal, WindowM
     auto& toolbar = box();
     toolbar.add_css_class("canopy-toolbar");
     add_.add_css_class("canopy-primary");
+    add_.set_name("devices-add");
     toolbar.append(add_);
     auto& stop = box(6);
     stop.append(icon("estop"));
-    stop.append(label("电机急停 (全部失能)"));
+    stop.append(label("急停"));
     estop_.set_child(stop);
     estop_.add_css_class("canopy-estop");
-    estop_.set_tooltip_text("失能所有绑定电机并停止周期发送");
+    estop_.set_name("devices-estop");
+    estop_.set_tooltip_text("失能全部电机并停止周期发送");
     estop_.set_hexpand(true);
     estop_.set_halign(Gtk::Align::END);
     estop_.signal_clicked().connect([this] {
@@ -45,8 +47,14 @@ DevicesView::DevicesView(CanopySession& session, ModalDialogHost& modal, WindowM
     notice.add_css_class("canopy-banner-info");
     notice.set_margin(12);
     auto& heading = box();
+    message_.set_name("discovery-message");
     expand(message_);
     heading.append(message_);
+    auto& info = *Gtk::make_managed<Gtk::Image>();
+    info.set_from_icon_name("canopy-info-symbolic");
+    info.set_tooltip_text("仅根据总线上的反馈帧识别，不会发送探测帧；添加后电机默认处于失能状态。");
+    heading.append(info);
+    all_.set_name("discovery-add-all");
     heading.append(all_);
     notice.append(heading);
     auto& strip = *Gtk::make_managed<Gtk::ScrolledWindow>();
@@ -120,7 +128,7 @@ void DevicesView::update(const SessionSnapshot& s) {
         unbound_.assign(next.begin(), next.end());
         while (auto* w = quick_.get_first_child())
             quick_.remove(*w);
-        text(message_, std::format("被动发现 {} 个候选（未发送探测帧，绑定后默认失能）", unbound_.size()));
+        text(message_, std::format("发现 {} 个设备", unbound_.size()));
         for (auto& c : unbound_) {
             auto& b = *Gtk::make_managed<Gtk::Button>(c.label);
             b.signal_clicked().connect([this, c] {
@@ -135,6 +143,8 @@ void DevicesView::update(const SessionSnapshot& s) {
     discovery_.set_sensitive(!upgrading(s));
     add_.set_sensitive(!upgrading(s));
     empty_.set_visible(s.devices.empty());
+    text(empty_, s.connected ? "尚未添加设备。点击“添加设备”，或等待总线上的电机反馈帧"
+                             : "连接适配器后，总线上的电机会自动出现在这里");
     estop_.set_sensitive(s.connected && s.channel_started);
     style(estop_, "canopy-estop-armed", std::ranges::any_of(s.devices, &DeviceInstanceSnapshot::enabled));
     std::erase_if(cards_, [&](auto& pair) {

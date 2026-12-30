@@ -26,11 +26,11 @@ private:
     DeviceUiRegistry registry_;
     Gtk::Revealer discovery_;
     Gtk::Label message_;
-    Gtk::Button all_{"一键绑定全部"}, estop_;
+    Gtk::Button all_{"全部添加"}, estop_;
     Gtk::Box quick_{Gtk::Orientation::HORIZONTAL, 8};
     Gtk::Button add_{"添加设备"};
     Gtk::Box list_{Gtk::Orientation::VERTICAL, 10};
-    Gtk::Label empty_{"尚未绑定设备 · 可手动添加或等待设备反馈帧"};
+    Gtk::Label empty_;
     std::map<uint64_t, DeviceCardBase*> cards_;
     std::vector<DiscoveryCandidate> unbound_;
 };

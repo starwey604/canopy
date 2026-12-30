@@ -17,6 +17,7 @@ int main() try {
         std::cout << "No display; skipping GTK smoke test\n";
         return 77;
     }
+    gtk_test::isolate_settings();
     auto app = Gtk::Application::create("org.wispcan.canopy.test", Gio::Application::Flags::NON_UNIQUE);
     CHECK(app->register_application());
     canopy::ui::MainWindow window;
@@ -24,7 +25,8 @@ int main() try {
     window.present();
 
     auto theme = Gtk::IconTheme::get_for_display(window.get_display());
-    for (auto name : {"adapter", "bus", "motor", "diag", "disclosure", "estop"})
+    for (auto name : {"adapter", "bus", "motor", "diag", "disclosure", "estop", "menu", "pause", "play", "trash",
+                      "sidebar", "edit", "add", "star", "close", "refresh", "info", "copy", "history"})
         CHECK(theme->has_icon(std::string("canopy-") + name + "-symbolic"));
     CHECK(g_resources_get_info("/org/wispcan/canopy/profiles/damiao_dm4310.json",
                                G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr, nullptr, nullptr));
@@ -54,15 +56,19 @@ int main() try {
     auto* bar = dynamic_cast<Gtk::HeaderBar*>(window.get_titlebar());
     CHECK(bar);
     auto estop = [](Gtk::Button& b) { return b.has_css_class("canopy-estop"); };
-    CHECK(!gtk_test::find<Gtk::Button>(*bar, estop) && !gtk_test::contains(*bar, "急停"));
+    // The header E-Stop exists but stays hidden until a motor is enabled.
+    auto& header_estop = gtk_test::widget<Gtk::Button>(*bar, "header-estop");
+    CHECK(estop(header_estop) && !header_estop.get_visible());
     auto& devices = gtk_test::widget<canopy::ui::DevicesView>(window);
     CHECK(gtk_test::find<Gtk::Button>(devices, estop));
     auto* modes = dynamic_cast<Gtk::StackSwitcher*>(bar->get_title_widget());
     CHECK(modes);
     auto* stack = modes->get_stack();
     CHECK(stack && stack->get_visible_child_name() == "bus");
-    g_signal_emit_by_name(modes->get_last_child()->gobj(), "clicked");
+    g_signal_emit_by_name(modes->get_first_child()->get_next_sibling()->gobj(), "clicked");
     CHECK(stack->get_visible_child_name() == "devices");
+    g_signal_emit_by_name(modes->get_last_child()->gobj(), "clicked");
+    CHECK(stack->get_visible_child_name() == "adapter");
     g_signal_emit_by_name(modes->get_first_child()->gobj(), "clicked");
     CHECK(stack->get_visible_child_name() == "bus");
     window.close();

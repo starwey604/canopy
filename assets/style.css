@@ -7,6 +7,8 @@
   --field: #FFFFFF;
   --hover: #EBF0F0;
   --accent: #32B5A1;
+  --accent-hover: #2AA592;
+  --on-accent: #092A25;
   --accent-ink: #076C60;
   --tint: #D9F4EF;
   --blue: #2058A1;
@@ -17,6 +19,9 @@
   --warn-bg: #FFF0CF;
   --err: #AF1740;
   --err-bg: #FFE4EB;
+  --danger-solid: #C31843;
+  --danger-solid-hover: #A8133A;
+  --kbd-bg: #F0F2F2;
 }
 .canopy-dark {
   --paper: #181B1F;
@@ -27,6 +32,8 @@
   --field: #181C21;
   --hover: #303A42;
   --accent: #47CBB7;
+  --accent-hover: #5FD8C5;
+  --on-accent: #092A25;
   --accent-ink: #66DECA;
   --tint: #163E39;
   --blue: #96C6FF;
@@ -37,27 +44,25 @@
   --warn-bg: #47351D;
   --err: #FF9BB2;
   --err-bg: #482231;
+  --danger-solid: #D2335A;
+  --danger-solid-hover: #E04A6F;
+  --kbd-bg: #2B3138;
 }
 .canopy-light, .canopy-dark {
   font-family: "Inter", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif;
   font-variant-numeric: tabular-nums;
   font-size: 13px;
 }
-.canopy-light { background: #F7F7F5; color: #20292D; }
-.canopy-dark  { background: #181B1F; color: #E8EDF2; }
+.canopy-light, .canopy-dark { background: var(--paper); color: var(--ink); }
 /* Beat desktop theme (e.g. Breeze Dark) direct `label` rules while letting
    button labels inherit button ink and utility classes override freely. */
 label { color: var(--ink); }
 button label { color: inherit; }
-.canopy-light .canopy-surface, .canopy-light .canopy-toolbar, .canopy-light popover contents {
-  background: #FFFFFF;
-  color: #20292D;
-  border-color: #DCE2E2;
-}
+.canopy-light .canopy-surface, .canopy-light .canopy-toolbar, .canopy-light popover contents,
 .canopy-dark .canopy-surface, .canopy-dark .canopy-toolbar, .canopy-dark popover contents {
-  background: #21252B;
-  color: #E8EDF2;
-  border-color: #38414B;
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--line);
 }
 .canopy-mono, .canopy-stats, .canopy-measured, .canopy-target {
   font-family: "Cascadia Mono", "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
@@ -90,10 +95,10 @@ button label { color: inherit; }
 .canopy-modes button:checked, .canopy-modes button:checked:hover {
   background: var(--accent);
   border-color: transparent;
-  color: #092A25;
+  color: var(--on-accent);
   font-weight: 650;
 }
-.canopy button.canopy-primary:hover { background: #57D4BF; }
+.canopy button.canopy-primary:hover { background: var(--accent-hover); }
 .canopy button:disabled { opacity: 0.55; }
 .canopy button:focus-visible { outline: 2px solid var(--accent); }
 .canopy entry, .canopy searchentry, .canopy spinbutton {
@@ -113,7 +118,7 @@ button label { color: inherit; }
 .canopy checkbutton { color: var(--ink); }
 .canopy checkbutton check { border-radius: 4px; }
 .canopy check:checked, .canopy switch:checked, .canopy progressbar progress {
-  color: #092A25; background: var(--accent); border-color: var(--accent);
+  color: var(--on-accent); background: var(--accent); border-color: var(--accent);
 }
 .canopy popover listview {
   background: var(--surface); color: var(--ink);
@@ -146,8 +151,10 @@ headerbar.canopy-bar {
 }
 .canopy button.canopy-estop:hover:not(:disabled),
 .canopy button.canopy-estop-armed {
-  background: #C31843; color: #FFFFFF; border-color: #C31843;
+  background: var(--danger-solid); color: #FFFFFF; border-color: var(--danger-solid);
 }
+.canopy button.canopy-estop-armed:hover { background: var(--danger-solid-hover); }
+.canopy button.canopy-estop-armed label, .canopy button.canopy-estop-armed image { color: #FFFFFF; }
 .canopy-toolbar { padding: 8px 13px; border-bottom: 1px solid var(--line); }
 .canopy-footer { min-height: 30px; border-top: 1px solid var(--line); padding: 0 14px; }
 .canopy-toolbar button.canopy-disclosure { background: transparent; border-color: transparent; font-weight: 650; }
@@ -218,8 +225,6 @@ scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
 }
 .canopy-pill-wisp, .canopy-badge-rx, .canopy-banner-info { color: var(--accent-ink); background: var(--tint); }
 .canopy-badge-tx { color: var(--blue); background: var(--blue-bg); }
-.canopy-bar button.canopy-health { padding: 3px 10px; border-color: transparent; }
-.canopy-bar button.canopy-health:checked { border-color: var(--accent); }
 
 /* Keep native control glyphs legible even when the desktop skin is the
    opposite brightness. Avoid negative overlay-slider margins in Breeze. */
@@ -415,3 +420,88 @@ headerbar.canopy-bar .canopy-detail-actions button { min-width: 58px; }
 .canopy .canopy-lk-panel spinbutton button, .canopy .canopy-rs-panel spinbutton button { padding: 1px 2px; }
 .canopy .canopy-lk-panel expander > title, .canopy .canopy-rs-panel expander > title { font-weight: 600; padding: 4px 0; }
 .canopy .canopy-lk-panel .canopy-dirty, .canopy .canopy-rs-panel .canopy-dirty { border-color: var(--accent); }
+
+/* ---- Release shell: header, footer, status dots ---- */
+.canopy-dot { font-size: 11px; color: var(--muted); }
+.canopy-dot-ok { color: #2FB879; }
+.canopy-dot-warn { color: #E3A21A; }
+.canopy-dot-err { color: var(--danger-solid); }
+.canopy-dot-wisp { color: var(--accent); }
+.canopy-dot-idle { color: var(--muted); }
+.canopy-bar button.canopy-adapter { padding: 3px 10px; }
+.canopy-bar button.canopy-adapter.canopy-connect-cta {
+  background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 650;
+}
+.canopy-bar button.canopy-adapter.canopy-connect-cta:hover { background: var(--accent-hover); }
+.canopy-bar button.canopy-adapter.canopy-connect-cta label,
+.canopy-bar button.canopy-adapter.canopy-connect-cta image { color: var(--on-accent); }
+.canopy-bar menubutton > button, .canopy-bar button.canopy-estop { min-height: 28px; }
+.canopy-bar menubutton > button { padding: 3px 7px; border-color: transparent; background: transparent; }
+.canopy-bar menubutton > button:hover, .canopy-bar menubutton > button:checked { background: var(--hover); }
+.canopy-bar .canopy-stats { font-size: 12px; font-weight: 600; color: var(--muted); }
+.canopy-footer button.canopy-footer-health {
+  background: transparent; border-color: transparent; min-height: 22px; padding: 1px 8px; font-size: 12px;
+}
+.canopy-footer button.canopy-footer-health:hover { background: var(--hover); }
+.canopy popover.menu contents { padding: 6px; }
+.canopy popover.menu modelbutton { border-radius: 5px; padding: 5px 10px; min-height: 26px; }
+.canopy popover.menu label.title { color: var(--muted); font-size: 12px; font-weight: 600; padding: 4px 10px 2px 10px; }
+.canopy popover.menu separator { background: var(--line); margin: 4px 0; }
+
+/* ---- Buttons ---- */
+.canopy button.canopy-icon-button { padding: 3px 6px; min-width: 18px; }
+.canopy menubutton.canopy-icon-button > button { padding: 3px 6px; min-width: 18px; }
+.canopy button.canopy-flat { background: transparent; border-color: transparent; }
+.canopy button.canopy-flat:hover { background: var(--hover); }
+.canopy button.canopy-danger, .canopy button.canopy-danger:hover {
+  color: var(--err); border-color: var(--err); background: var(--err-bg);
+}
+.canopy button.canopy-add-row {
+  background: transparent; border: 1px dashed var(--line); color: var(--muted);
+  margin: 6px 0 2px 0; padding: 3px 12px;
+}
+.canopy button.canopy-add-row:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-ink); }
+.canopy button.canopy-add-row label, .canopy button.canopy-add-row image { color: inherit; }
+
+/* ---- Empty states ---- */
+.canopy .canopy-empty-title { font-size: 18px; font-weight: 700; }
+.canopy .canopy-display { font-size: 22px; font-weight: 750; }
+.canopy .canopy-adapter-list {
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+}
+.canopy .canopy-adapter-row { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.canopy .canopy-adapter-row:last-child { border-bottom: none; }
+
+/* ---- Adapter page ---- */
+.canopy .canopy-page { background: var(--paper); }
+.canopy .canopy-card { padding: 16px 18px; border-radius: 8px; }
+.canopy .canopy-card-title { font-size: 15px; font-weight: 700; }
+.canopy .canopy-kv { min-height: 26px; }
+.canopy .canopy-kv-key { color: var(--muted); }
+.canopy .canopy-steps { padding: 4px 0; }
+.canopy .canopy-step {
+  font-size: 12px; font-weight: 600; color: var(--muted);
+  padding: 2px 8px; border-radius: 10px; background: var(--hover);
+}
+.canopy .canopy-step.canopy-step-done { color: var(--accent-ink); background: var(--tint); }
+.canopy .canopy-step.canopy-step-active { color: var(--on-accent); background: var(--accent); }
+.canopy .canopy-step.canopy-step-error { color: var(--err); background: var(--err-bg); }
+.canopy .canopy-step-line { min-height: 1px; background: var(--line); font-size: 1px; }
+
+/* ---- Send pane ---- */
+.canopy .canopy-table-header {
+  padding: 4px 6px; border-bottom: 1px solid var(--line);
+  font-size: 12px; font-weight: 600;
+}
+.canopy .canopy-table-header label { color: var(--muted); }
+.canopy .canopy-slot { padding: 3px 6px; min-height: 30px; }
+.canopy .canopy-slot-editor { padding: 8px 6px; border-top: 1px solid var(--line); margin-top: 4px; }
+.canopy .canopy-chip { border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
+.canopy .canopy-chip button { border: none; background: transparent; min-height: 22px; padding: 1px 4px 1px 10px; }
+.canopy .canopy-chip button.canopy-icon-button { padding: 1px 6px; border-radius: 12px; }
+.canopy .canopy-chip button:hover { background: var(--hover); }
+.canopy .canopy-chip:hover { border-color: var(--accent); }
+.canopy .canopy-kbd {
+  font-family: "Cascadia Mono", "DejaVu Sans Mono", monospace; font-size: 12px;
+  padding: 1px 7px; border-radius: 4px; border: 1px solid var(--line); background: var(--kbd-bg);
+}

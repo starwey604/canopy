@@ -14,20 +14,28 @@ cmake --build build --target Canopy
 ./build/Canopy
 ```
 
-1. Open **未连接 · 选择适配器**, choose **Virtual WispCAN FD (Demo)** and
-   click **连接**. **总线** starts in ID aggregation. Right-click a row to
-   prepare a transmission, configure a periodic slot or prefill a binding.
-   Presets only fill fields; SET does not start a slot.
-2. In **设备**, bind a passively discovered **达妙** motor. Click **使能** before
-   moving the target. **电机急停 (全部失能)** in the **设备** toolbar turns
-   crimson when a motor is enabled. It disables every bound motor and stops
-   all periodic slots. On **总线**, use **全部停止** to stop slots alone.
+1. On **总线**, the empty table lists detected adapters. Click **连接** next to
+   **Virtual WispCAN FD (Demo)**, or open **连接适配器** in the header for bitrate
+   settings. Canopy remembers the last adapter and bitrate. **总线** starts in
+   **按 ID** view. Right-click a row to fill the send pane, create a periodic task
+   or add the sender as a device. Favorites and recent sends only fill fields;
+   saving a periodic task does not start it.
+2. In **设备**, add a passively discovered **达妙** motor. Click **使能** before
+   moving the target. **急停** in the **设备** toolbar turns crimson when a motor
+   is enabled; while any motor is enabled the same button also appears in the
+   header on the other pages. It disables every bound motor and stops all
+   periodic slots. On **总线**, use **全部停止** to stop slots alone.
    Neither discovery nor reconnection issues motion commands.
-3. Click the health indicator to open **诊断与 OTA**. On the virtual Wisp,
-   choose **生成虚拟测试镜像** and **开始一键升级**. This stops CAN and
-   periodic TX. After the verified TEST boot, use **确认新固件** to keep it.
+3. Open **适配器** (or click the bus health in the footer). On the virtual Wisp,
+   choose **生成测试镜像** and **开始更新**. This stops CAN and periodic TX.
+   After the TEST boot, click **保留此固件** to keep it.
 4. Disconnect and choose **Virtual Generic gs_usb** to try host scheduling
    without Wisp extensions.
+
+The header menu switches between system, light and dark appearance, exports
+the trace as CSV or candump `.log`, and lists keyboard shortcuts (F1).
+Preferences live in `canopy/settings.ini` under the user config directory;
+set `CANOPY_CONFIG_DIR` to use another directory.
 
 On either motor card, edit the numbers below the slider to change the drag
 range for that mode, even while disabled. Press **Enter** or leave the field
@@ -102,21 +110,22 @@ Transmitted frames in Bus View are host echoes, not bus acknowledgements.
 
 ## Switch a WispCAN FD between USB modes
 
-Connect the physical adapter and open **诊断与 OTA**. Click **切换至 WispNative 固件**
-or **切换至 gs_usb 固件**. Canopy stops CAN and periodic TX, uploads a test image
+Connect the physical adapter and open **适配器**. Under **固件 → USB 模式**, click
+**切换到 WispNative** or **切换到 gs_usb**. Canopy stops CAN and periodic TX, uploads a test image
 and allows 20 seconds for MCUboot and USB re-enumeration. After the adapter
-returns with the expected identity and version, click **确认新固件** to keep it.
+returns with the expected identity and version, click **保留此固件** to keep it.
 
 By default the button uses `zephyr.signed.bin` from the sibling firmware tree
 under `build_app_native/app/zephyr` or `build_app/app/zephyr`. To use your own
 builds, set `WISPCAN_NATIVE_BIN` and `WISPCAN_GS_USB_BIN` to their file paths,
 or place `wispcan_native.signed.bin` and `wispcan_gs_usb.signed.bin` in
 `WISPCAN_FIRMWARE_DIR`. If the file is missing, select it manually, inspect
-the version and CRC-32, then click **开始一键升级**.
+the version and CRC-32, then click **开始更新**.
 
-In WispNative mode the footer reads **WispNative · 512B Bulk**. The diagnostics
-drawer shows TDCV and clock-sync RMS; use **同步时钟** to sample again. Save an
-alias or use **闪灯寻线** to identify the adapter without transmitting a CAN frame.
+In WispNative mode the footer reads **WispNative · 512 B Bulk**. The **适配器**
+page shows the transmitter delay compensation and time-sync error; use **重新同步**
+to sample again. Save an alias or use **闪灯寻线** to identify the adapter without
+transmitting a CAN frame.
 
 ## Prerequisites
 
@@ -161,8 +170,10 @@ ctest --test-dir build --output-on-failure
 
 For Clang, configure a fresh directory with `CC=clang CXX=clang++ cmake -S . -B build-clang -G Ninja`.
 The GTK tests skip with code 77 without a display. Run them on Wayland/X11
-or use Broadway for a headless display. To capture the light/dark bus,
-motor cards and mid-upload OTA drawer as PNG files:
+or use Broadway for a headless display. UI tests find widgets by name
+(`set_name`), not by visible text, and keep preferences in a scratch directory
+under the test working directory. To capture the light/dark bus, motor cards
+and the adapter page mid-upload as PNG files:
 
 ```sh
 gtk4-broadwayd -a 127.0.0.1 :7 &

@@ -9,5 +9,19 @@
     <file compressed="true" alias="icons/scalable/actions/canopy-disclosure-symbolic.svg">icons/canopy-disclosure.svg</file>
     <file compressed="true" alias="icons/scalable/actions/canopy-diag-symbolic.svg">icons/canopy-diag.svg</file>
     <file compressed="true" alias="icons/scalable/actions/canopy-estop-symbolic.svg">icons/canopy-estop.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-add-symbolic.svg">icons/canopy-add.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-close-symbolic.svg">icons/canopy-close.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-copy-symbolic.svg">icons/canopy-copy.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-edit-symbolic.svg">icons/canopy-edit.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-export-symbolic.svg">icons/canopy-export.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-history-symbolic.svg">icons/canopy-history.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-info-symbolic.svg">icons/canopy-info.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-menu-symbolic.svg">icons/canopy-menu.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-pause-symbolic.svg">icons/canopy-pause.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-play-symbolic.svg">icons/canopy-play.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-refresh-symbolic.svg">icons/canopy-refresh.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-sidebar-symbolic.svg">icons/canopy-sidebar.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-star-symbolic.svg">icons/canopy-star.svg</file>
+    <file compressed="true" alias="icons/scalable/actions/canopy-trash-symbolic.svg">icons/canopy-trash.svg</file>
   </gresource>
 </gresources>

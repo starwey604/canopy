@@ -43,6 +43,24 @@ inline void click(Gtk::Button& b) {
 inline void click(Gtk::Widget& root, const char* name) {
     click(button(root, name));
 }
+// Click the button whose widget name is `name` (stable across copy changes).
+inline void press(Gtk::Widget& root, const char* name) {
+    click(widget<Gtk::Button>(root, name));
+}
+inline std::string label_text(Gtk::Widget& root, const char* name) {
+    return widget<Gtk::Label>(root, name).get_text().raw();
+}
+// Point preferences at a fresh directory so tests never read or write the user's settings.
+inline void isolate_settings() {
+    auto dir = std::filesystem::current_path() / "canopy-test-settings" /
+               std::format("{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    std::filesystem::create_directories(dir);
+#ifdef _WIN32
+    _putenv_s("CANOPY_CONFIG_DIR", dir.string().c_str());
+#else
+    setenv("CANOPY_CONFIG_DIR", dir.string().c_str(), 1);
+#endif
+}
 inline void pump() {
     for (int n = 0; n < 25 && g_main_context_iteration(nullptr, false); ++n) {
     }
