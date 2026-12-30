@@ -1,0 +1,88 @@
+diff --git a/gdk/gdkglcontext.c b/gdk/gdkglcontext.c
+index 2c2c885..8507e9b 100644
+--- a/gdk/gdkglcontext.c
++++ b/gdk/gdkglcontext.c
+@@ -650,7 +650,7 @@ gdk_gl_context_ensure_egl_surface (GdkGLContext   *self,
+        gdk_display_get_egl_config (display, priv->egl_surface_depth) != gdk_display_get_egl_config (display, depth)))
+     {
+       GdkGLContext *cleared;
+-      EGLint attribs[4];
++      EGLint attribs[6];
+       EGLDisplay egl_display;
+       EGLConfig egl_config;
+       int i;
+@@ -669,6 +669,16 @@ gdk_gl_context_ensure_egl_surface (GdkGLContext   *self,
+           attribs[i++] = EGL_GL_COLORSPACE_SRGB_KHR;
+           surface->is_srgb = TRUE;
+         }
++#ifdef GDK_WINDOWING_WIN32
++#ifndef EGL_DIRECT_COMPOSITION_ANGLE
++#define EGL_DIRECT_COMPOSITION_ANGLE 0x33A5
++#endif
++      if (epoxy_has_egl_extension (egl_display, "EGL_ANGLE_direct_composition"))
++        {
++          attribs[i++] = EGL_DIRECT_COMPOSITION_ANGLE;
++          attribs[i++] = EGL_TRUE;
++        }
++#endif
+       g_assert (i < G_N_ELEMENTS (attribs));
+       attribs[i++] = EGL_NONE;
+ 
+diff --git a/gdk/win32/gdkglcontext-win32-egl.c b/gdk/win32/gdkglcontext-win32-egl.c
+index 202e175..a3b2e94 100644
+--- a/gdk/win32/gdkglcontext-win32-egl.c
++++ b/gdk/win32/gdkglcontext-win32-egl.c
+@@ -53,6 +53,30 @@ gdk_win32_gl_context_egl_empty_frame (GdkDrawContext *draw_context)
+ {
+ }
+ 
++static gboolean
++gdk_win32_gl_context_egl_surface_attach (GdkDrawContext  *context,
++                                         GError         **error)
++{
++  GdkWin32GLContext *win32_context = GDK_WIN32_GL_CONTEXT (context);
++  GdkDisplay *display = gdk_draw_context_get_display (context);
++  GdkSurface *surface = gdk_draw_context_get_surface (context);
++  EGLDisplay egl_display = gdk_display_get_egl_display (display);
++
++  if (egl_display != EGL_NO_DISPLAY &&
++      epoxy_has_egl_extension (egl_display, "EGL_ANGLE_direct_composition"))
++    {
++      gdk_gl_context_set_egl_native_window (GDK_GL_CONTEXT (context), GDK_SURFACE_HWND (surface));
++      return TRUE;
++    }
++
++  if (!GDK_DRAW_CONTEXT_CLASS (gdk_win32_gl_context_egl_parent_class)->surface_attach (context, error))
++    return FALSE;
++
++  gdk_gl_context_set_egl_native_window (GDK_GL_CONTEXT (context), win32_context->handle);
++
++  return TRUE;
++}
++
+ static void
+ gdk_win32_gl_context_egl_class_init (GdkWin32GLContextClass *klass)
+ {
+@@ -61,6 +85,7 @@ gdk_win32_gl_context_egl_class_init (GdkWin32GLContextClass *klass)
+ 
+   context_class->backend_type = GDK_GL_EGL;
+ 
++  draw_context_class->surface_attach = gdk_win32_gl_context_egl_surface_attach;
+   draw_context_class->empty_frame = gdk_win32_gl_context_egl_empty_frame;
+ }
+ 
+diff --git a/gdk/win32/gdkglcontext-win32.c b/gdk/win32/gdkglcontext-win32.c
+index 45cd688..1664687 100644
+--- a/gdk/win32/gdkglcontext-win32.c
++++ b/gdk/win32/gdkglcontext-win32.c
+@@ -121,7 +121,9 @@ gdk_win32_gl_context_surface_detach (GdkDrawContext *context)
+   GdkWin32GLContext *self = GDK_WIN32_GL_CONTEXT (context);
+   GdkSurface *surface = gdk_draw_context_get_surface (context);
+ 
+-  if (!GDK_SURFACE_DESTROYED (surface))
++  GDK_DRAW_CONTEXT_CLASS (gdk_win32_gl_context_parent_class)->surface_detach (context);
++
++  if (self->handle && !GDK_SURFACE_DESTROYED (surface))
+     {
+       gdk_win32_surface_set_dcomp_content (GDK_WIN32_SURFACE (surface), NULL);
+ 

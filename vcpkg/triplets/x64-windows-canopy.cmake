@@ -1,0 +1,17 @@
+set(VCPKG_TARGET_ARCHITECTURE x64)
+set(VCPKG_CRT_LINKAGE dynamic)
+set(VCPKG_LIBRARY_LINKAGE dynamic)
+set(VCPKG_BUILD_TYPE release)
+set(VCPKG_PROVIDED_FORTRAN ON)
+
+if(PORT MATCHES "^(libiconv|gettext-libintl|gettext|libffi|libsass|sassc|getopt-win32)$")
+    # GNU libtool (`dumpbin -symbols`) and CMake `WINDOWS_EXPORT_ALL_SYMBOLS` (`__create_def`)
+    # cannot inspect MSVC /GL bitcode objects.
+    set(VCPKG_C_FLAGS_RELEASE "/Ob3 /Gw /Zc:inline")
+    set(VCPKG_CXX_FLAGS_RELEASE "/Ob3 /Gw /Zc:inline")
+    set(VCPKG_LINKER_FLAGS_RELEASE "/OPT:REF /OPT:ICF")
+else()
+    set(VCPKG_C_FLAGS_RELEASE "/Ob3 /GL /Gw /Zc:inline")
+    set(VCPKG_CXX_FLAGS_RELEASE "/Ob3 /GL /Gw /Zc:inline")
+    set(VCPKG_LINKER_FLAGS_RELEASE "/LTCG /OPT:REF /OPT:ICF")
+endif()

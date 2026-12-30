@@ -187,9 +187,28 @@ if(CANOPY_BUILD_GUI)
     target_link_libraries(Canopy PRIVATE canopy_ui)
     canopy_target(Canopy)
     if(WIN32)
+        target_sources(Canopy PRIVATE cmake/canopy.manifest)
         set_target_properties(Canopy PROPERTIES WIN32_EXECUTABLE TRUE)
         if(MSVC)
             target_link_options(Canopy PRIVATE /ENTRY:mainCRTStartup)
+        endif()
+        # libepoxy loads ANGLE dynamically at runtime, so applocal DLL scanning does not copy it.
+        set(canopy_angle_dlls)
+        foreach(angle_dll IN ITEMS libEGL.dll libGLESv2.dll)
+            find_file(canopy_${angle_dll}_path "${angle_dll}"
+                HINTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin"
+                      "$ENV{VCPKG_ROOT}/installed/${VCPKG_TARGET_TRIPLET}/bin"
+                NO_DEFAULT_PATH)
+            if(canopy_${angle_dll}_path)
+                list(APPEND canopy_angle_dlls "${canopy_${angle_dll}_path}")
+            endif()
+        endforeach()
+        if(canopy_angle_dlls)
+            add_custom_command(TARGET Canopy POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                        ${canopy_angle_dlls} "$<TARGET_FILE_DIR:Canopy>"
+                VERBATIM)
+            install(FILES ${canopy_angle_dlls} DESTINATION "${CMAKE_INSTALL_BINDIR}")
         endif()
     endif()
     include(GNUInstallDirs)

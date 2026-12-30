@@ -299,9 +299,12 @@ int main() try {
     click(scheduler, "配置 (SET)");
     wait([&] { return button(slot, "启动").is_sensitive(); });
     click(slot, "启动");
+    // Reveal the new row: the open scheduler can leave it outside the virtualized viewport.
+    click(widget<Gtk::ToggleButton>(bus, "tx-disclosure"));
     wait([&] {
         return snap().slots[0].tx_ok > 0 && contains(view, "Host TX") && button(bus, "全部停止").is_sensitive();
     });
+    click(widget<Gtk::ToggleButton>(bus, "tx-disclosure"));
     click(bus, "全部停止");
     wait([&] { return !snap().slots[0].active; });
     click(slot, "清空");
