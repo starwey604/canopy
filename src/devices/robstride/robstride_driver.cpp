@@ -105,8 +105,8 @@ class Driver final : public IDeviceDriver {
     TxSlotClaim tx_;
     uint32_t rx_{};
     std::shared_ptr<TelemetryStream> stream_ = std::make_shared<TelemetryStream>(kRobStrideTelemetryChannels);
-    bool online_{true}, prime_on_anchor_{}, stop_pending_{}, syncing_{}, mode_selected_{}, send_limits_{},
-        measured_{};
+    bool online_{true}, prime_on_anchor_{}, stop_pending_{}, syncing_{}, reading_all_{}, mode_selected_{},
+        send_limits_{}, measured_{};
     double elapsed_{}, vbus_elapsed_{}, wait_{};
     // Single outstanding request. A write and its readback share one batch.
     std::array<CanFrame, 64> queue_{};
@@ -135,6 +135,7 @@ class Driver final : public IDeviceDriver {
     void sync() {
         s_.synced = s_.anchored = measured_ = false;
         syncing_ = true;
+        reading_all_ = false;
         s_.params = {};
         s_.uid = {};
         s_.fw_version.clear();
@@ -146,7 +147,7 @@ class Driver final : public IDeviceDriver {
     }
     void reset_queue() {
         head_ = s_.pending = attempts_ = s_.pending_id = 0;
-        syncing_ = false;
+        syncing_ = reading_all_ = false;
         wait_ = 0;
     }
     void prime() {
@@ -228,9 +229,19 @@ class Driver final : public IDeviceDriver {
         }
         return true;
     }
+    static bool sync_optional(const CanFrame& q) {
+        auto op = rs::comm(q);
+        if (op == Stop && q.data[1] == 0xc4)
+            return true;
+        return op == ReadParam && rs::index(q) != 0x7005 && rs::index(q) != 0x7019;
+    }
     void pop(Status result) {
         auto& q = queue_[head_];
-        if (result != Status::Ok) {
+        bool ignore_error =
+            (syncing_ && sync_optional(q) &&
+             (result == Status::Failed || (rs::comm(q) == Stop && q.data[1] == 0xc4))) ||
+            (reading_all_ && rs::comm(q) == ReadParam && result == Status::Failed);
+        if (result != Status::Ok && !ignore_error) {
             s_.last_status = result;
             if (rs::comm(q) == SetCanId || rs::comm(q) == SetZero ||
                 ((rs::comm(q) == ReadParam || rs::comm(q) == WriteParam) && rs::index(q) == 0x7005))
@@ -243,7 +254,7 @@ class Driver final : public IDeviceDriver {
         ++head_;
         if (!--s_.pending) {
             if (syncing_) {
-                s_.synced = s_.last_status == Status::Ok && s_.anchored;
+                s_.synced = s_.last_status == Status::Ok && s_.anchored && s_.params[0x05].has_value();
                 prime();
             }
             reset_queue();
@@ -351,7 +362,8 @@ class Driver final : public IDeviceDriver {
         case Mode::PositionPP:
             limit(0x7024, s_.pp.vel_max);
             limit(0x7025, s_.pp.acc_set);
-            limit(0x702e, s_.pp.dcc_set);
+            if (s_.params[0x2e])
+                limit(0x702e, s_.pp.dcc_set);
             send(bus, write(0x7016, s_.pp.p_des));
             break;
         }
@@ -614,6 +626,7 @@ public:
         else if (std::holds_alternative<RobStrideSaveParams>(*c))
             push(request(SaveParams));
         else if (std::holds_alternative<RobStrideReadAllParams>(*c)) {
+            reading_all_ = true;
             for (auto& m : table_)
                 push(read(m.index));
         } else if (auto p = std::get_if<RobStrideReadParam>(c)) {

@@ -330,6 +330,70 @@ void timing_and_failures() {
     CHECK(rx(rs::param_reply(42, 253, 0x701c, 48)) && b.state()->pending == 1);
     CHECK(rx(rs::param_reply(42, 253, 0x7005, 3)));
     CHECK(b.state()->last_status == RobStrideStatus::Failed && !b.d->set_enabled(true, drop));
+
+    // Firmware variants (e.g. EL05 FW 10.5.0.2) return status=1 for unsupported optional parameters
+    // like 0x702C~0x702E; initial sync and ReadAllParams must still succeed and PP must skip 0x702E.
+    VirtualCanBus partial_bus;
+    auto partial = make_robstride_family()->create("partial", RobStrideBindConfig{});
+    auto pstate = [&] { return std::static_pointer_cast<const RobStrideState>(partial->snapshot()); };
+    std::vector<uint16_t> pp_writes;
+    TxBusContext partial_tx([&](auto frames) {
+        for (auto& f : frames) {
+            if (rs::comm(f) == WriteParam)
+                pp_writes.push_back(rs::index(f));
+            auto reply = partial_bus.transmit(f);
+            CHECK(reply);
+            if (rs::comm(f) == ReadParam && rs::index(f) >= 0x702c)
+                reply = rs::param_reply(127, 253, rs::index(f), std::nullopt);
+            std::string sum;
+            CHECK(partial->on_rx_frame(*reply, sum));
+        }
+        return true;
+    });
+    for (int i = 0; i < 18; ++i) {
+        partial->tick(.005, partial_tx);
+        CHECK(partial_tx.flush());
+    }
+    CHECK(pstate()->synced && !pstate()->pending && pstate()->last_status == RobStrideStatus::Ok);
+    CHECK(!pstate()->params[0x2e] && pstate()->params[0x05] && pstate()->params[0x19]);
+    CHECK(partial->apply_command(RobStrideCommand{RobStrideReadAllParams{}}, partial_tx));
+    for (int i = 0; i < 28; ++i) {
+        partial->tick(.005, partial_tx);
+        CHECK(partial_tx.flush());
+    }
+    CHECK(!pstate()->pending && pstate()->last_status == RobStrideStatus::Ok);
+    CHECK(!pstate()->params[0x2c] && !pstate()->params[0x2d] && !pstate()->params[0x2e]);
+    CHECK(partial->apply_command(RobStrideCommand{Mode::PositionPP}, partial_tx));
+    for (int i = 0; i < 2; ++i) {
+        partial->tick(.005, partial_tx);
+        CHECK(partial_tx.flush());
+    }
+    CHECK(partial->set_enabled(true, partial_tx) && partial_tx.flush());
+    pp_writes.clear();
+    partial->tick(.005, partial_tx);
+    CHECK(partial_tx.flush());
+    CHECK((pp_writes == std::vector<uint16_t>{0x7024, 0x7025, 0x7016}));
+    CHECK(partial->set_enabled(false, partial_tx) && partial_tx.flush());
+
+    // Failure on an essential sync parameter (e.g. 0x7005) must still fail sync.
+    auto essential_fail = make_robstride_family()->create("fail", RobStrideBindConfig{});
+    TxBusContext fail_tx([&](auto frames) {
+        for (auto& f : frames) {
+            auto reply = partial_bus.transmit(f);
+            CHECK(reply);
+            if (rs::comm(f) == ReadParam && rs::index(f) == 0x7005)
+                reply = rs::param_reply(127, 253, 0x7005, std::nullopt);
+            std::string sum;
+            CHECK(essential_fail->on_rx_frame(*reply, sum));
+        }
+        return true;
+    });
+    for (int i = 0; i < 18; ++i) {
+        essential_fail->tick(.005, fail_tx);
+        CHECK(fail_tx.flush());
+    }
+    auto fstate = std::static_pointer_cast<const RobStrideState>(essential_fail->snapshot());
+    CHECK(!fstate->synced && !fstate->pending && fstate->last_status == RobStrideStatus::Failed);
 }
 void discovery() {
     auto& reg = default_device_registry();

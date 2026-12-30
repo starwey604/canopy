@@ -65,7 +65,7 @@ ParamTable parameters(const RobStrideLimits& l) {
         {0x7022, "acc_rad", "速度模式加速度", F32, true, 0, 1000, "rad/s²"},
         {0x7024, "vel_max", "PP 速度", F32, true, 0, l.v_max, "rad/s"},
         {0x7025, "acc_set", "PP 加速度", F32, true, 0, 1000, "rad/s²"},
-        {0x7026, "EPScan_time", "上报周期", U16, true, 1, 200, "1=10ms, +1=+5ms"},
+        {0x7026, "EPScan_time", "上报周期", U16, true, 0, 200, "1=10ms, +1=+5ms"},
         {0x7028, "canTimeout", "CAN 超时阈值", U32, true, 0, 1000000, "20000=1s"},
         {0x7029, "zero_sta", "零点标志", U8, true, 0, 1, "0:[0,2π), 1:[-π,π)"},
         {0x702b, "add_offset", "零位偏置", F32, true, -full, full, "rad"},

@@ -350,6 +350,9 @@ class RobStrideCard final : public DeviceCardBase {
               : m.mode == Mode::Velocity ? "目标速度 (rad/s)"
                                          : "目标位置 (rad)",
               cfg.hard_min, cfg.hard_max, x, cfg.step, cfg.precision);
+        bool dcc_unsupported = m.mode == Mode::PositionPP && m.synced && !m.params[0x2e];
+        inputs_[3].set_sensitive(!dcc_unsupported);
+        inputs_[3].set_tooltip_text(dcc_unsupported ? "当前固件不支持独立减速度 (0x702E)" : "");
         for (size_t i = 1; i < inputs_.size(); ++i)
             inputs_[i].get_parent()->set_visible(i < count);
         cfg.apply_window(bounds_[index_], x);
@@ -436,7 +439,8 @@ public:
         auto& m = *std::static_pointer_cast<const RobStrideState>(dev.state);
         bool online = s.connected && s.channel_started;
         bool idle = can_send(s) && !m.pending;
-        bool syncing = m.pending || !m.synced;
+        bool syncing = m.pending > 0;
+        bool unsynced = !syncing && !m.synced;
         active_ = can_send(s) && m.enabled && !m.faulted;
         text(firmware_, "FW " + m.fw_version);
         firmware_.set_visible(!m.fw_version.empty());
@@ -445,9 +449,16 @@ public:
         text(state_, !online     ? "离线"
                      : m.faulted ? "故障"
                      : syncing   ? "同步中"
+                     : unsynced  ? (m.last_status == RobStrideStatus::Timeout  ? "同步超时"
+                                    : m.last_status == RobStrideStatus::Failed ? "同步失败"
+                                                                               : "未同步")
                      : m.enabled ? "已使能"
                                  : "未使能");
-        pill(state_, !online ? "idle" : m.faulted ? "err" : syncing ? "warn" : m.enabled ? "ok" : "idle");
+        pill(state_, !online                                                            ? "idle"
+                     : m.faulted || (unsynced && m.last_status != RobStrideStatus::Ok) ? "err"
+                     : syncing || unsynced                                             ? "warn"
+                     : m.enabled                                                       ? "ok"
+                                                                                       : "idle");
         enable_.set_active(m.enabled);
         auto action = m.enabled ? "失能" : "使能";
         if (enable_.get_label() != action)
