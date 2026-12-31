@@ -132,17 +132,42 @@ button label { color: inherit; }
 .canopy popover listview {
   background: var(--surface); color: var(--ink);
 }
-.canopy popover row:hover, .canopy popover modelbutton:hover { background: var(--hover); color: var(--ink); }
+.canopy popover row:hover,
+.canopy popover row:focus,
+.canopy popover modelbutton:hover,
+.canopy popover modelbutton:selected,
+.canopy popover modelbutton:focus,
+.canopy popover modelbutton:active { background: var(--hover); color: var(--ink); outline: none; }
 .canopy popover listview row:selected, .canopy popover listview row:selected:hover { background: var(--tint); color: var(--ink); }
 headerbar.canopy-bar {
   min-height: 52px; padding: 0 10px;
   box-shadow: none; border-bottom: 1px solid var(--line);
 }
 .canopy-bar windowcontrols button {
-  border: none; background: transparent;
-  color: var(--ink); padding: 3px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  margin: 10px 2px;
+  border-radius: 6px;
 }
-.canopy-bar windowcontrols image { color: inherit; }
+.canopy-bar windowcontrols button > image,
+.canopy-bar windowcontrols button:hover > image,
+.canopy-bar windowcontrols button:active > image {
+  color: inherit;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+}
+.canopy-bar windowcontrols button:hover { background: var(--hover); color: var(--ink); }
+.canopy-bar windowcontrols button:active { background: var(--line); color: var(--ink); }
+.canopy-bar windowcontrols button.close:hover { background: var(--danger-solid); color: #FFFFFF; }
+.canopy-bar windowcontrols button.close:active { background: var(--danger-solid-hover); color: #FFFFFF; }
 .canopy-bar button.canopy-adapter { background: var(--paper); }
 .canopy-modes {
   border-radius: 6px;
