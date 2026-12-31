@@ -233,6 +233,75 @@ int main() try {
     select("电流", Mode::Current, "目标电流 (A)");
     select("速度", Mode::Velocity, "电流上限 (A)");
     CHECK(!track.is_sensitive());
+    detail->close();
+
+    // CyberGear first-class UI flow: brand tile, scan, 4-mode card, and protocol-specific detail panel.
+    CHECK(session->connect("virtual://wispcan-fd"));
+    auto* cg_plugin = default_device_ui_registry().find("cybergear");
+    CHECK(cg_plugin && cg_plugin->brand_meta().available);
+    click(devices, "添加设备");
+    auto& cg_catalog = widget<AddDeviceCatalogView>(modal);
+    auto& cg_tile = widget<Gtk::Button>(cg_catalog, "brand-tile-cybergear");
+    CHECK(cg_tile.is_sensitive() && contains(cg_tile, "可用"));
+    click(cg_tile);
+    auto& cg_form = widget<DeviceBindForm>(modal);
+    CHECK(!find<Gtk::DropDown>(cg_form, [](auto& d) { return d.get_name() == "robstride-model"; }));
+    click(cg_form, "扫描在线电机 (0x7F, 1~16)");
+    constexpr auto cg_chip = "#2 (0x02) · UID 0000434700000002";
+    wait([&] { return contains(cg_form, cg_chip); });
+    click(cg_form, cg_chip);
+    CHECK(widget<Gtk::SpinButton>(cg_form, "cybergear-id").get_value_as_int() == 2);
+    CHECK(widget<Gtk::Entry>(cg_form, "motor-name").get_placeholder_text() == "小米 CyberGear #2");
+    click(cg_form, "绑定电机");
+    CHECK(!modal.is_open());
+
+    auto cg_id = session->snapshot().devices.back().instance_id;
+    auto cg_state = [&] {
+        auto snap = session->snapshot();
+        auto it = std::ranges::find(snap.devices, cg_id, &DeviceInstanceSnapshot::instance_id);
+        CHECK(it != snap.devices.end());
+        return std::static_pointer_cast<const RobStrideState>(it->state);
+    };
+    wait([&] { return card("小米 CyberGear #2") && cg_state()->synced; });
+    auto& cg_card = *card("小米 CyberGear #2");
+    wait([&] { return button(cg_card, "使能").is_sensitive(); });
+    CHECK(button(cg_card, "位置").get_mapped());
+    CHECK(!find<Gtk::Button>(cg_card, [](auto& b) {
+        return b.get_label() == "位置 CSP" || b.get_label() == "位置 PP";
+    }));
+    click(cg_card, "速度");
+    wait([&] {
+        return cg_state()->mode == Mode::Velocity && !cg_state()->pending &&
+               contains(cg_card, "电流上限 (A)") && button(cg_card, "位置").is_sensitive();
+    });
+    CHECK(!contains(cg_card, "加速度 (rad/s²)"));
+    click(cg_card, "位置");
+    wait([&] {
+        return cg_state()->mode == Mode::PositionPP && !cg_state()->pending &&
+               contains(cg_card, "速度上限 (rad/s)") && button(cg_card, "设零").is_sensitive() &&
+               button(cg_card, "使能").is_sensitive();
+    });
+    click(cg_card, "使能");
+    auto& cg_track = widget<Gtk::Scale>(widget<DualTrackSlider>(cg_card));
+    wait([&] { return cg_state()->enabled && cg_track.is_sensitive(); });
+    cg_track.set_value(.3);
+    wait([&] { return cg_state()->position > .1 && contains(cg_card, "24.0 V"); });
+    click(cg_card, "失能");
+    wait([&] { return !cg_state()->enabled; });
+
+    click(cg_card, "详情");
+    auto* cg_detail = window.window_manager().find_device_detail(cg_id);
+    CHECK(cg_detail);
+    wait([&] { return cg_detail->get_mapped() && widget<WaveformWidget>(*cg_detail).get_width() > 0; });
+    auto& cg_panel = widget<DeviceDetailPanelBase>(*cg_detail);
+    CHECK(contains(cg_panel, "CyberGear · 7.75:1") && contains(cg_panel, "0000434700000002"));
+    CHECK(!contains(cg_panel, "保存到 Flash") && !contains(cg_panel, "开启主动上报"));
+    auto& cg_service = expand_group(cg_panel, "通信变更与高危维护");
+    CHECK(contains(cg_service, "修改波特率 (Type 22") && !contains(cg_service, "切换通信协议"));
+    auto& cg_rot_group = expand_group(cg_panel, "圈数与遥测参数");
+    click(cg_panel, "全部读取");
+    auto& rot_spin = widget<Gtk::SpinButton>(cg_rot_group, "rotation");
+    wait([&] { return !cg_state()->pending && rot_spin.is_sensitive(); });
     window.close();
     return 0;
 }

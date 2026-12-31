@@ -32,7 +32,11 @@ void put_value(CanFrame& f, uint16_t id, double v) {
         throw std::invalid_argument("Invalid RobStride parameter");
     if (m->type == Type::F32)
         put_le(f, 4, std::bit_cast<uint32_t>(float(v)));
-    else {
+    else if (m->type == Type::I16) {
+        if (v < INT16_MIN || v > INT16_MAX || std::trunc(v) != v)
+            throw std::invalid_argument("Invalid RobStride integer");
+        put_le(f, 4, uint16_t(int16_t(v)));
+    } else {
         double max = m->type == Type::U8 ? UINT8_MAX : m->type == Type::U16 ? UINT16_MAX : UINT32_MAX;
         if (v < 0 || v > max || std::trunc(v) != v)
             throw std::invalid_argument("Invalid RobStride integer");
@@ -74,14 +78,40 @@ ParamTable parameters(const RobStrideLimits& l) {
         {0x702e, "dcc_set", "PP 减速度", F32, true, 0, 1000, "rad/s²"},
     }};
 }
+CyberGearParamTable cybergear_parameters(const RobStrideLimits& l) {
+    using enum Type;
+    return {{
+        {0x7005, "run_mode", "运行模式", U8, true, 0, 3},
+        {0x7006, "iq_ref", "电流指令", F32, true, -l.i_max, l.i_max, "A"},
+        {0x700a, "spd_ref", "速度指令", F32, true, -l.v_max, l.v_max, "rad/s"},
+        {0x700b, "limit_torque", "转矩限制", F32, true, 0, l.t_max, "N·m"},
+        {0x7010, "cur_kp", "电流环 Kp", F32, true, 0, 100},
+        {0x7011, "cur_ki", "电流环 Ki", F32, true, 0, 100},
+        {0x7014, "cur_filt_gain", "电流滤波系数", F32, true, 0, 1},
+        {0x7016, "loc_ref", "位置指令", F32, true, -full, full, "rad"},
+        {0x7017, "limit_spd", "位置速度限制", F32, true, 0, l.v_max, "rad/s"},
+        {0x7018, "limit_cur", "电流限制", F32, true, 0, l.i_max, "A"},
+        {0x7019, "mechPos", "负载端计圈机械角度", F32, false, -full, full, "rad"},
+        {0x701a, "iqf", "滤波电流", F32, false, -l.i_max, l.i_max, "A"},
+        {0x701b, "mechVel", "负载端转速", F32, false, -l.v_max, l.v_max, "rad/s"},
+        {0x701c, "VBUS", "母线电压", F32, false, 0, full, "V"},
+        {0x701d, "rotation", "负载端圈数", I16, true, INT16_MIN, INT16_MAX, "圈"},
+        {0x701e, "loc_kp", "位置环 Kp", F32, true, 0, 5000},
+        {0x701f, "spd_kp", "速度环 Kp", F32, true, 0, 5000},
+        {0x7020, "spd_ki", "速度环 Ki", F32, true, 0, 500},
+    }};
+}
 const ParamMeta* parameter(uint16_t id) {
     static const auto table = parameters();
-    auto it = std::ranges::find(table, id, &ParamMeta::index);
-    return it == table.end() ? nullptr : &*it;
+    static const auto cg = cybergear_parameters();
+    if (auto it = std::ranges::find(table, id, &ParamMeta::index); it != table.end())
+        return &*it;
+    auto it = std::ranges::find(cg, id, &ParamMeta::index);
+    return it == cg.end() ? nullptr : &*it;
 }
-bool ParamMeta::accepts(double v) const {
+bool ParamMeta::accepts(double v, bool cybergear) const {
     return writable && v >= min && v <= max && (type == Type::F32 || std::trunc(v) == v) &&
-           (index != 0x7005 || valid_mode(uint8_t(v)));
+           (index != 0x7005 || valid_mode(uint8_t(v), cybergear));
 }
 std::string_view command_name(Comm op) {
     switch (op) {
@@ -127,6 +157,15 @@ CanFrame version_request(uint8_t host, uint8_t motor) {
     f.data[1] = 0xc4;
     return f;
 }
+CanFrame cybergear_baudrate_request(uint8_t host, uint8_t motor, uint8_t code) {
+    auto f = frame(SaveParams, host, motor);
+    f.data[0] = code;
+    return f;
+}
+bool is_cybergear_baudrate_request(const CanFrame& f) {
+    return comm(f) == SaveParams && !status(f) && f.data[0] >= 1 && f.data[0] <= 4 &&
+           std::all_of(f.data.begin() + 1, f.data.begin() + 8, [](auto b) { return !b; });
+}
 bool is_version(const CanFrame& f) {
     return comm(f) == Comm::Feedback && !f.data[0] && f.data[1] == 0xc4 && f.data[2] == 0x56;
 }
@@ -146,6 +185,7 @@ double value(const CanFrame& f) {
     switch (m->type) {
     case Type::U8: return uint8_t(x);
     case Type::U16: return uint16_t(x);
+    case Type::I16: return int16_t(uint16_t(x));
     case Type::U32: return x;
     case Type::F32: return std::bit_cast<float>(x);
     }

@@ -22,6 +22,7 @@ const DeviceUiRegistry& default_device_ui_registry() {
         reg.register_plugin(make_dji_rm_ui());
         reg.register_plugin(make_lingkong_ui());
         reg.register_plugin(make_robstride_ui());
+        reg.register_plugin(make_cybergear_ui());
         return reg;
     }();
     return r;

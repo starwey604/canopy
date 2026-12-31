@@ -25,7 +25,8 @@ bool valid(const RobStrideConfig& c) {
     }
     return true;
 }
-bool summary(const CanFrame& f, std::string& out, const RobStrideLimits* limits = nullptr) {
+bool summary(const CanFrame& f, std::string& out, const RobStrideLimits* limits = nullptr,
+             std::string_view brand = "RobStride") {
     if (!rs::valid_frame(f))
         return false;
     auto op = rs::comm(f);
@@ -38,13 +39,15 @@ bool summary(const CanFrame& f, std::string& out, const RobStrideLimits* limits 
         return false;
     out.clear();
     auto dst = std::back_inserter(out);
-    std::format_to(dst, "RobStride #{} · ", reply ? rs::sender(f) : rs::target(f));
+    std::format_to(dst, "{} #{} · ", brand, reply ? rs::sender(f) : rs::target(f));
     if (rs::is_version(f))
         std::format_to(dst, "固件 {}.{}.{}.{}", f.data[3], f.data[4], f.data[5], f.data[6]);
     else if (op == Stop && !f.data[0] && f.data[1] == 0xc4)
         out += "读取版本";
     else if (op == Stop && f.data[0] == 1)
         out += "清除故障";
+    else if (op == SaveParams && rs::is_cybergear_baudrate_request(f))
+        std::format_to(dst, "修改波特率 {}", f.data[0]);
     else {
         out += rs::command_name(op);
         if (op == ReadParam || op == WriteParam) {
@@ -89,19 +92,21 @@ std::string robstride_binding_error(std::span<const DeviceInstanceSnapshot> devi
                 return "RobStride TX 已占用";
         if (std::ranges::contains(d.claimed_rx_ids, rx_id(b.motor_id)))
             return "RobStride RX 已占用";
-        if (d.family_id == "robstride" && d.state &&
+        if ((d.family_id == "robstride" || d.family_id == "cybergear") && d.state &&
             std::static_pointer_cast<const RobStrideState>(d.state)->pending_id == b.motor_id)
-            return "RobStride ID 正在修改";
+            return "电机 ID 正在修改";
     }
     return {};
 }
 
 namespace {
 class Driver final : public IDeviceDriver {
-    std::string name_;
+    std::string family_, name_;
+    bool cybergear_{};
     RobStrideState s_;
     RobStrideLimits limits_;
-    rs::ParamTable table_;
+    rs::ParamTable rs_table_;
+    rs::CyberGearParamTable cg_table_;
     TxSlotClaim tx_;
     uint32_t rx_{};
     std::shared_ptr<TelemetryStream> stream_ = std::make_shared<TelemetryStream>(kRobStrideTelemetryChannels);
@@ -112,6 +117,15 @@ class Driver final : public IDeviceDriver {
     std::array<CanFrame, 64> queue_{};
     size_t head_{};
     unsigned attempts_{};
+    std::span<const rs::ParamMeta> params_meta() const noexcept {
+        if (cybergear_)
+            return cg_table_;
+        return rs_table_;
+    }
+    void refresh_tables() {
+        rs_table_ = rs::parameters(limits_);
+        cg_table_ = rs::cybergear_parameters(limits_);
+    }
     uint8_t host() const { return s_.binding.host_id; }
     uint8_t motor() const { return s_.binding.motor_id; }
     void address(uint8_t id) {
@@ -140,10 +154,16 @@ class Driver final : public IDeviceDriver {
         s_.uid = {};
         s_.fw_version.clear();
         push(request(GetDeviceId));
-        push(rs::version_request(host(), motor()));
-        for (auto id : {0x7005, 0x700b, 0x7017, 0x7018, 0x7019, 0x701c, 0x701e, 0x701f, 0x7020, 0x7022,
-                        0x7024, 0x7025, 0x7026, 0x7028, 0x7029, 0x702e})
-            push(read(id));
+        if (cybergear_) {
+            for (auto id : {0x7005, 0x700b, 0x7017, 0x7018, 0x7019, 0x701a, 0x701b, 0x701c, 0x701d,
+                            0x701e, 0x701f, 0x7020})
+                push(read(id));
+        } else {
+            push(rs::version_request(host(), motor()));
+            for (auto id : {0x7005, 0x700b, 0x7017, 0x7018, 0x7019, 0x701c, 0x701e, 0x701f, 0x7020, 0x7022,
+                            0x7024, 0x7025, 0x7026, 0x7028, 0x7029, 0x702e})
+                push(read(id));
+        }
     }
     void reset_queue() {
         head_ = s_.pending = attempts_ = s_.pending_id = 0;
@@ -191,7 +211,7 @@ class Driver final : public IDeviceDriver {
             t.set(5, s_.motion.t_ff);
             break;
         case Mode::PositionCSP: t.set(1, s_.csp.p_des); break;
-        case Mode::PositionPP: t.set(1, s_.pp.p_des); break;
+        case Mode::PositionPP: t.set(1, cybergear_ ? s_.csp.p_des : s_.pp.p_des); break;
         case Mode::Velocity: t.set(3, s_.velocity_target.v_des); break;
         case Mode::Current: break;
         }
@@ -200,7 +220,7 @@ class Driver final : public IDeviceDriver {
     bool store(const CanFrame& f) {
         auto i = rs::index(f);
         auto v = rs::value(f);
-        if (rs::status(f) || !std::isfinite(v) || (i == 0x7005 && !rs::valid_mode(uint8_t(v))))
+        if (rs::status(f) || !std::isfinite(v) || (i == 0x7005 && !rs::valid_mode(uint8_t(v), cybergear_)))
             return false;
         s_.params[i - 0x7000] = v;
         switch (i) {
@@ -278,6 +298,14 @@ class Driver final : public IDeviceDriver {
                 address(s_.pending_id);
             }
             break;
+        case SaveParams:
+            if (cybergear_) {
+                if (op != GetDeviceId && (op != Feedback || rs::is_version(f)))
+                    return;
+            } else if (op != Feedback || rs::is_version(f)) {
+                return;
+            }
+            break;
         case ReadParam:
             if (op != ReadParam || rs::index(f) != rs::index(q))
                 return;
@@ -352,7 +380,8 @@ class Driver final : public IDeviceDriver {
         case Mode::Current: send(bus, write(0x7006, s_.current.iq_ref)); break;
         case Mode::Velocity:
             limit(0x7018, s_.velocity_target.limit_cur);
-            limit(0x7022, s_.velocity_target.acc_rad);
+            if (!cybergear_)
+                limit(0x7022, s_.velocity_target.acc_rad);
             send(bus, write(0x700a, s_.velocity_target.v_des));
             break;
         case Mode::PositionCSP:
@@ -360,11 +389,16 @@ class Driver final : public IDeviceDriver {
             send(bus, write(0x7016, s_.csp.p_des));
             break;
         case Mode::PositionPP:
-            limit(0x7024, s_.pp.vel_max);
-            limit(0x7025, s_.pp.acc_set);
-            if (s_.params[0x2e])
-                limit(0x702e, s_.pp.dcc_set);
-            send(bus, write(0x7016, s_.pp.p_des));
+            if (cybergear_) {
+                limit(0x7017, s_.csp.limit_spd);
+                send(bus, write(0x7016, s_.csp.p_des));
+            } else {
+                limit(0x7024, s_.pp.vel_max);
+                limit(0x7025, s_.pp.acc_set);
+                if (s_.params[0x2e])
+                    limit(0x702e, s_.pp.dcc_set);
+                send(bus, write(0x7016, s_.pp.p_des));
+            }
             break;
         }
         send_limits_ = false;
@@ -380,7 +414,8 @@ class Driver final : public IDeviceDriver {
             s_.motion = *m;
         } else if (auto v = std::get_if<RobStrideVelocity>(&c)) {
             if (s_.mode != Mode::Velocity || !(std::abs(v->v_des) <= l.v_max &&
-                                               range(v->limit_cur, 0, l.i_max) && range(v->acc_rad, 0, 1000)))
+                                               range(v->limit_cur, 0, l.i_max) &&
+                                               (cybergear_ || range(v->acc_rad, 0, 1000))))
                 return false;
             s_.velocity_target = *v;
         } else if (auto a = std::get_if<RobStrideCurrent>(&c)) {
@@ -388,22 +423,27 @@ class Driver final : public IDeviceDriver {
                 return false;
             s_.current = *a;
         } else if (auto p = std::get_if<RobStrideCSP>(&c)) {
-            if (s_.mode != Mode::PositionCSP || !rs::parameter(0x7016)->accepts(p->p_des) ||
-                !range(p->limit_spd, 0, l.v_max))
+            bool ok_mode = cybergear_ ? s_.mode == Mode::PositionPP : s_.mode == Mode::PositionCSP;
+            if (!ok_mode || !rs::parameter(0x7016)->accepts(p->p_des) || !range(p->limit_spd, 0, l.v_max))
                 return false;
             s_.csp = *p;
+            if (cybergear_)
+                s_.pp.p_des = p->p_des;
         } else if (auto p = std::get_if<RobStridePP>(&c)) {
             if (s_.mode != Mode::PositionPP || !rs::parameter(0x7016)->accepts(p->p_des) ||
-                !range(p->vel_max, 0, l.v_max) || !range(p->acc_set, 0, 1000) || !range(p->dcc_set, 0, 1000))
+                !range(p->vel_max, 0, l.v_max) ||
+                (!cybergear_ && (!range(p->acc_set, 0, 1000) || !range(p->dcc_set, 0, 1000))))
                 return false;
             s_.pp = *p;
+            if (cybergear_)
+                s_.csp = {p->p_des, p->vel_max};
         } else
             return false;
         prime_on_anchor_ = false;
         return true;
     }
     bool select(Mode mode, TxBusContext& bus) {
-        if (!rs::valid_mode(uint8_t(mode)))
+        if (!rs::valid_mode(uint8_t(mode), cybergear_))
             return false;
         if (enabled())
             disarm("切换模式已自动失能", true, bus);
@@ -416,19 +456,23 @@ class Driver final : public IDeviceDriver {
     }
 
 public:
-    Driver(std::string name, RobStrideBindConfig b) : name_(std::move(name)) {
+    Driver(std::string family, std::string name, RobStrideBindConfig b)
+        : family_(std::move(family)), name_(std::move(name)),
+          cybergear_(family_ == "cybergear" || rs::is_cybergear(b.model)) {
+        if (family_ == "cybergear")
+            b.model = RobStrideModel::CyberGear;
         if (auto err = robstride_binding_error({}, b); !err.empty())
             throw std::invalid_argument(err);
         s_.binding = b;
         limits_ = b.limits();
-        table_ = rs::parameters(limits_);
+        refresh_tables();
         address(b.motor_id);
         s_.disarmed_reason.reserve(128);
         s_.fault_text.reserve(768);
         s_.fw_version.reserve(24);
         sync();
     }
-    std::string_view family_id() const noexcept override { return "robstride"; }
+    std::string_view family_id() const noexcept override { return family_; }
     std::string_view name() const noexcept override { return name_; }
     std::string_view model() const noexcept override { return rs::preset(s_.binding.model).name; }
     std::string binding_summary() const override {
@@ -511,7 +555,7 @@ public:
         acknowledge(f, ok);
         if (publish)
             sample();
-        return summary(f, out, &limits_);
+        return summary(f, out, &limits_, cybergear_ ? "CyberGear" : "RobStride");
     }
     void tick(double dt, TxBusContext& bus) override {
         if (!online_)
@@ -601,7 +645,7 @@ public:
                 return false;
             s_.binding.config = *cfg;
             limits_ = s_.binding.limits();
-            table_ = rs::parameters(limits_);
+            refresh_tables();
             s_.motion = {};
             s_.velocity_target.limit_cur = std::min(s_.velocity_target.limit_cur, limits_.i_max);
             s_.csp.limit_spd = std::min(s_.csp.limit_spd, limits_.v_max);
@@ -611,10 +655,13 @@ public:
         }
         if (!online_)
             return false;
-        if (auto p = std::get_if<RobStrideActiveReport>(c))
+        if (auto p = std::get_if<RobStrideActiveReport>(c)) {
+            if (cybergear_)
+                return false;
             push(request(ActiveReport, p->enable));
-        else if (std::holds_alternative<RobStrideSetZero>(*c)) {
-            if (!s_.synced || s_.mode == Mode::PositionPP || s_.params[5] == 1 || faulted())
+        } else if (std::holds_alternative<RobStrideSetZero>(*c)) {
+            bool pp_blocked = !cybergear_ && (s_.mode == Mode::PositionPP || s_.params[5] == 1);
+            if (!s_.synced || pp_blocked || faulted())
                 return false;
             push(request(SetZero));
         } else if (enabled())
@@ -623,19 +670,23 @@ public:
             sync();
         else if (std::holds_alternative<RobStrideClearFaults>(*c))
             push(request(Stop, 1));
-        else if (std::holds_alternative<RobStrideSaveParams>(*c))
+        else if (std::holds_alternative<RobStrideSaveParams>(*c)) {
+            if (cybergear_)
+                return false;
             push(request(SaveParams));
-        else if (std::holds_alternative<RobStrideReadAllParams>(*c)) {
+        } else if (std::holds_alternative<RobStrideReadAllParams>(*c)) {
             reading_all_ = true;
-            for (auto& m : table_)
+            for (auto& m : params_meta())
                 push(read(m.index));
         } else if (auto p = std::get_if<RobStrideReadParam>(c)) {
-            if (!rs::parameter(p->index))
+            auto meta = params_meta();
+            if (std::ranges::find(meta, p->index, &rs::ParamMeta::index) == meta.end())
                 return false;
             push(read(p->index));
         } else if (auto p = std::get_if<RobStrideWriteParam>(c)) {
-            auto m = std::ranges::find(table_, p->index, &rs::ParamMeta::index);
-            if (m == table_.end() || !m->accepts(p->value))
+            auto meta = params_meta();
+            auto m = std::ranges::find(meta, p->index, &rs::ParamMeta::index);
+            if (m == meta.end() || !m->accepts(p->value, cybergear_))
                 return false;
             if (p->index == 0x7005)
                 return select(Mode(uint8_t(p->value)), bus);
@@ -648,9 +699,10 @@ public:
         } else if (auto p = std::get_if<RobStrideSetBaudrate>(c)) {
             if (p->code < 1 || p->code > 4)
                 return false;
-            push(request(SetBaudrate, p->code));
+            push(cybergear_ ? rs::cybergear_baudrate_request(host(), motor(), p->code)
+                            : request(SetBaudrate, p->code));
         } else if (auto p = std::get_if<RobStrideSetProtocol>(c)) {
-            if (p->proto > 2)
+            if (cybergear_ || p->proto > 2)
                 return false;
             push(request(SetProtocol, p->proto));
         } else
@@ -660,20 +712,35 @@ public:
 };
 
 class Family final : public IDeviceFamily {
-public:
-    std::string_view family_id() const noexcept override { return "robstride"; }
-    std::string_view display_name() const noexcept override { return "灵足 RobStride"; }
-    std::unique_ptr<IDeviceDriver> create(std::string name, const std::any& config) const override {
+    std::string family_, title_;
+    bool cybergear_{};
+
+    RobStrideBindConfig extract(const std::any& config) const {
+        RobStrideBindConfig out{};
         if (auto b = std::any_cast<RobStrideBindConfig>(&config))
-            return std::make_unique<Driver>(std::move(name), *b);
-        auto ptr = std::any_cast<std::shared_ptr<const void>>(config);
-        if (!ptr)
-            throw std::invalid_argument("Missing RobStride binding");
-        return std::make_unique<Driver>(std::move(name),
-                                        *std::static_pointer_cast<const RobStrideBindConfig>(ptr));
+            out = *b;
+        else {
+            auto ptr = std::any_cast<std::shared_ptr<const void>>(config);
+            if (!ptr)
+                throw std::invalid_argument("Missing RobStride binding");
+            out = *std::static_pointer_cast<const RobStrideBindConfig>(ptr);
+        }
+        if (cybergear_)
+            out.model = RobStrideModel::CyberGear;
+        return out;
+    }
+
+public:
+    Family(std::string family, std::string title, bool cybergear)
+        : family_(std::move(family)), title_(std::move(title)), cybergear_(cybergear) {}
+    std::string_view family_id() const noexcept override { return family_; }
+    std::string_view display_name() const noexcept override { return title_; }
+    std::unique_ptr<IDeviceDriver> create(std::string name, const std::any& config) const override {
+        return std::make_unique<Driver>(family_, std::move(name), extract(config));
     }
     void probe_rx(const CanFrame& f, std::vector<DiscoveryCandidate>& out) const override {
-        if (f.source != FrameSource::Rx || !rs::valid_frame(f))
+        // CyberGear shares the 29-bit extended frame format with RobStride; avoid duplicate passive entries.
+        if (cybergear_ || f.source != FrameSource::Rx || !rs::valid_frame(f))
             return;
         auto id = rs::sender(f), host = rs::target(f);
         if (rs::comm(f) == GetDeviceId) {
@@ -699,11 +766,17 @@ public:
                        std::make_shared<const RobStrideBindConfig>(RobStrideBindConfig{id, host})});
     }
     bool matches_candidate(const IDeviceDriver& d, const DiscoveryCandidate& c) const override {
-        return d.family_id() == family_id() && c.family_id == family_id() &&
+        bool same_bus_family =
+            d.family_id() == family_id() || (!cybergear_ && d.family_id() == "cybergear");
+        return same_bus_family && c.family_id == family_id() &&
                std::ranges::contains(d.claimed_rx_ids(), c.rx_id);
     }
-    bool decode_frame_summary(const CanFrame& f, std::string& out) const override { return summary(f, out); }
+    bool decode_frame_summary(const CanFrame& f, std::string& out) const override {
+        return !cybergear_ && summary(f, out);
+    }
     std::string decode_frame_detail(const CanFrame& f) const override {
+        if (cybergear_)
+            return {};
         std::string out;
         if (!summary(f, out))
             return {};
@@ -733,6 +806,9 @@ public:
 };
 } // namespace
 std::shared_ptr<const IDeviceFamily> make_robstride_family() {
-    return std::make_shared<Family>();
+    return std::make_shared<Family>("robstride", "灵足 RobStride", false);
+}
+std::shared_ptr<const IDeviceFamily> make_cybergear_family() {
+    return std::make_shared<Family>("cybergear", "小米 CyberGear", true);
 }
 } // namespace canopy

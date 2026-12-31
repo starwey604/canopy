@@ -17,14 +17,15 @@ constexpr auto vertical = Gtk::Orientation::VERTICAL;
 
 std::vector<Glib::ustring> models() {
     std::vector<Glib::ustring> names;
-    for (auto& preset : rs::presets)
-        names.emplace_back(std::string(preset.name));
+    for (size_t i = 0; i < size_t(RobStrideModel::CyberGear); ++i)
+        names.emplace_back(std::string(rs::presets[i].name));
     names.front() += " (EduLite 05 · ±6 N·m)";
     return names;
 }
 
 class RobStrideBindForm final : public DeviceBindForm {
     CanopySession& session_;
+    bool cybergear_{};
     Gtk::Entry name_;
     Gtk::DropDown model_{models()};
     Gtk::SpinButton motor_, host_;
@@ -44,12 +45,13 @@ class RobStrideBindForm final : public DeviceBindForm {
         constexpr uint32_t periods[]{10000, 5000, 2000, 1000};
         return {uint8_t(motor_.get_value_as_int()),
                 uint8_t(host_.get_value_as_int()),
-                RobStrideModel(model_.get_selected()),
+                cybergear_ ? RobStrideModel::CyberGear : RobStrideModel(model_.get_selected()),
                 {periods[frequency_.get_selected()], limits_.value()}};
     }
     void validate() {
         auto c = config();
-        auto placeholder = std::format("灵足 {} #{}", rs::preset(c.model).name, c.motor_id);
+        auto placeholder = cybergear_ ? std::format("小米 CyberGear #{}", c.motor_id)
+                                      : std::format("灵足 {} #{}", rs::preset(c.model).name, c.motor_id);
         if (name_.get_placeholder_text().raw() != placeholder)
             name_.set_placeholder_text(placeholder);
         text(motor_hex_, std::format("0x{:02X}", c.motor_id));
@@ -85,7 +87,7 @@ class RobStrideBindForm final : public DeviceBindForm {
         sequence_ = snap.trace_sequence;
         if (--rounds_)
             return true;
-        text(progress_, found_.empty() ? "未发现电机" : "选择 ID 并确认型号");
+        text(progress_, found_.empty() ? "未发现电机" : (cybergear_ ? "选择扫描到的节点 ID" : "选择 ID 并确认型号"));
         for (auto& [id, uid] : found_) {
             auto& chip = *Gtk::make_managed<Gtk::Button>(std::format("#{} (0x{:02X}) · UID {}", id, id, uid));
             chip.add_css_class("canopy-rs-node");
@@ -134,8 +136,9 @@ class RobStrideBindForm final : public DeviceBindForm {
     }
 
 public:
-    RobStrideBindForm(CanopySession& s, std::function<void()> close)
-        : DeviceBindForm(vertical, 8), session_(s) {
+    RobStrideBindForm(CanopySession& s, std::function<void()> close, bool cybergear = false)
+        : DeviceBindForm(vertical, 8), session_(s), cybergear_(cybergear),
+          limits_(RobStrideBindConfig{.model = cybergear ? RobStrideModel::CyberGear : RobStrideModel::EL05}) {
         set_margin(12);
         auto field = [](Gtk::Box& body, const char* title, Gtk::Widget& w, Gtk::Label* hint = nullptr) {
             auto& row = box();
@@ -152,12 +155,18 @@ public:
         };
         name_.set_name("motor-name");
         model_.set_name("robstride-model");
-        motor_.set_name("robstride-id");
-        host_.set_name("robstride-host");
+        motor_.set_name(cybergear_ ? "cybergear-id" : "robstride-id");
+        host_.set_name(cybergear_ ? "cybergear-host" : "robstride-host");
         numeric(motor_, 1, 253, 1, 0, 127);
         numeric(host_, 0, 253, 1, 0, 253);
         field(*this, "名称", name_);
-        field(*this, "电机型号", model_);
+        if (cybergear_) {
+            auto& spec = label("CyberGear · 7.75:1 · ±12 N·m · ±30 rad/s", "canopy-mono");
+            spec.set_xalign(0);
+            field(*this, "电机规格", spec);
+        } else {
+            field(*this, "电机型号", model_);
+        }
         field(*this, "电机 ID", motor_, &motor_hex_);
         field(*this, "主机 ID", host_, &host_hex_);
         auto& row = box();
@@ -185,10 +194,12 @@ public:
         host_.signal_value_changed().connect(refresh);
         frequency_.property_selected().signal_changed().connect(refresh);
         limits_.on_change(refresh);
-        model_.property_selected().signal_changed().connect([this] {
-            limits_.set_model(RobStrideModel(model_.get_selected()));
-            validate();
-        });
+        if (!cybergear_) {
+            model_.property_selected().signal_changed().connect([this] {
+                limits_.set_model(RobStrideModel(model_.get_selected()));
+                validate();
+            });
+        }
         scan_.signal_clicked().connect(sigc::mem_fun(*this, &RobStrideBindForm::scan));
         signal_unmap().connect(sigc::mem_fun(*this, &RobStrideBindForm::stop_timers));
         signal_map().connect([this] {
@@ -209,7 +220,7 @@ public:
             auto name = name_.get_text();
             if (name.empty())
                 name = name_.get_placeholder_text();
-            if (session_.bind_device("robstride", name.raw(), config()))
+            if (session_.bind_device(cybergear_ ? "cybergear" : "robstride", name.raw(), config()))
                 close();
             else {
                 text(error_, "无法绑定，请检查 ID 和总线状态");
@@ -243,16 +254,18 @@ public:
 };
 
 class RobStrideCard final : public DeviceCardBase {
-    static constexpr std::array modes{Mode::Motion, Mode::Current, Mode::Velocity, Mode::PositionCSP,
-                                      Mode::PositionPP};
+    static constexpr std::array rs_modes{Mode::Motion, Mode::Current, Mode::Velocity, Mode::PositionCSP,
+                                         Mode::PositionPP};
+    static constexpr std::array cg_modes{Mode::Motion, Mode::Current, Mode::Velocity, Mode::PositionPP};
     CanopySession& session_;
     uint64_t id_;
+    bool cybergear_{};
     Gtk::Label firmware_, binding_, report_{"主动上报"}, state_, fault_, metrics_;
     Gtk::ToggleButton enable_{"使能"};
     Gtk::Button zero_{"设零"}, remove_{"×"}, clear_{"清除故障"};
     Glib::RefPtr<Gtk::SizeGroup> heights_{Gtk::SizeGroup::create(Gtk::SizeGroup::Mode::VERTICAL)};
     Gtk::Box alert_, controls_{Gtk::Orientation::HORIZONTAL, 8};
-    ModeSegmentedBar bar_{"运控 MIT", "电流", "速度", "位置 CSP", "位置 PP"};
+    ModeSegmentedBar bar_;
     DualTrackSlider slider_{SliderConfig{}};
     std::array<Gtk::SpinButton, 5> inputs_;
     std::array<Gtk::Label, 5> captions_;
@@ -261,23 +274,35 @@ class RobStrideCard final : public DeviceCardBase {
     size_t index_{};
     bool active_{}, syncing_{};
 
+    std::span<const Mode> modes() const noexcept {
+        if (cybergear_)
+            return cg_modes;
+        return rs_modes;
+    }
     void send(RobStrideCommand cmd) { session_.send_device_command(id_, std::move(cmd)); }
     void target() {
         if (!active_ || syncing_)
             return;
         auto value = [&](int i) { return inputs_[i].get_value(); };
         double x = value(0);
-        switch (modes[index_]) {
+        switch (modes()[index_]) {
         case Mode::Motion: send(RobStrideMotion{x, value(3), value(1), value(2), value(4)}); break;
         case Mode::Current: send(RobStrideCurrent{x}); break;
-        case Mode::Velocity: send(RobStrideVelocity{x, value(1), value(2)}); break;
+        case Mode::Velocity: send(RobStrideVelocity{x, value(1), cybergear_ ? 0. : value(2)}); break;
         case Mode::PositionCSP: send(RobStrideCSP{x, value(1)}); break;
-        case Mode::PositionPP: send(RobStridePP{x, value(1), value(2), value(3)}); break;
+        case Mode::PositionPP:
+            if (cybergear_)
+                send(RobStrideCSP{x, value(1)});
+            else
+                send(RobStridePP{x, value(1), value(2), value(3)});
+            break;
         }
     }
     void controls(const RobStrideState& m) {
         syncing_ = true;
-        auto next = size_t(std::ranges::find(modes, m.mode) - modes.begin());
+        auto list = modes();
+        auto it = std::ranges::find(list, m.mode);
+        auto next = it == list.end() ? size_t{} : size_t(it - list.begin());
         bool changed = index_ != next;
         index_ = next;
         bar_.set_active_index(int(index_));
@@ -321,8 +346,12 @@ class RobStrideCard final : public DeviceCardBase {
             if (valid)
                 measured = m.velocity;
             field(1, "电流上限 (A)", 0, l.i_max, m.velocity_target.limit_cur);
-            field(2, "加速度 (rad/s²)", 0, 1000, m.velocity_target.acc_rad);
-            count = 3;
+            if (!cybergear_) {
+                field(2, "加速度 (rad/s²)", 0, 1000, m.velocity_target.acc_rad);
+                count = 3;
+            } else {
+                count = 2;
+            }
             break;
         case Mode::PositionCSP:
         case Mode::PositionPP:
@@ -333,11 +362,12 @@ class RobStrideCard final : public DeviceCardBase {
                 center_ = measured;
             cfg = center_ ? SliderConfig{*center_ - turn, *center_ + turn} : SliderConfig{-12.57, 12.57};
             cfg.caption = "目标位置";
-            x = !active_ && valid ? m.position : m.mode == Mode::PositionCSP ? m.csp.p_des : m.pp.p_des;
-            if (m.mode == Mode::PositionCSP) {
+            if (cybergear_ || m.mode == Mode::PositionCSP) {
+                x = !active_ && valid ? m.position : m.csp.p_des;
                 field(1, "速度上限 (rad/s)", 0, l.v_max, m.csp.limit_spd);
                 count = 2;
             } else {
+                x = !active_ && valid ? m.position : m.pp.p_des;
                 field(1, "最大速度 (rad/s)", 0, l.v_max, m.pp.vel_max);
                 field(2, "加速度 (rad/s²)", 0, 1000, m.pp.acc_set);
                 field(3, "减速度 (rad/s²)", 0, 1000, m.pp.dcc_set);
@@ -350,7 +380,7 @@ class RobStrideCard final : public DeviceCardBase {
               : m.mode == Mode::Velocity ? "目标速度 (rad/s)"
                                          : "目标位置 (rad)",
               cfg.hard_min, cfg.hard_max, x, cfg.step, cfg.precision);
-        bool dcc_unsupported = m.mode == Mode::PositionPP && m.synced && !m.params[0x2e];
+        bool dcc_unsupported = !cybergear_ && m.mode == Mode::PositionPP && m.synced && !m.params[0x2e];
         inputs_[3].set_sensitive(!dcc_unsupported);
         inputs_[3].set_tooltip_text(dcc_unsupported ? "当前固件不支持独立减速度 (0x702E)" : "");
         for (size_t i = 1; i < inputs_.size(); ++i)
@@ -363,7 +393,12 @@ class RobStrideCard final : public DeviceCardBase {
 
 public:
     RobStrideCard(CanopySession& s, const DeviceInstanceSnapshot& dev)
-        : DeviceCardBase(vertical, 6), session_(s), id_(dev.instance_id) {
+        : DeviceCardBase(vertical, 6), session_(s), id_(dev.instance_id),
+          cybergear_(dev.family_id == "cybergear" ||
+                     rs::is_cybergear(std::static_pointer_cast<const RobStrideState>(dev.state)->binding.model)),
+          bar_(cybergear_ ? std::initializer_list<std::string_view>{"运控 MIT", "电流", "速度", "位置"}
+                          : std::initializer_list<std::string_view>{"运控 MIT", "电流", "速度", "位置 CSP",
+                                                                    "位置 PP"}) {
         for (auto css : {"canopy-surface", "canopy-card", "canopy-motor-bar"})
             add_css_class(css);
         auto& head = box(7);
@@ -412,7 +447,7 @@ public:
         bar_.set_halign(Gtk::Align::START);
         bar_.selected.connect([this](int i) {
             active_ = false;
-            send(modes.at(i));
+            send(modes()[size_t(i)]);
         });
         append(bar_);
         slider_.changed.connect([this](double x) {
@@ -443,9 +478,9 @@ public:
         bool unsynced = !syncing && !m.synced;
         active_ = can_send(s) && m.enabled && !m.faulted;
         text(firmware_, "FW " + m.fw_version);
-        firmware_.set_visible(!m.fw_version.empty());
+        firmware_.set_visible(!cybergear_ && !m.fw_version.empty());
         text(binding_, dev.binding_summary);
-        report_.set_visible(m.active_report);
+        report_.set_visible(!cybergear_ && m.active_report);
         text(state_, !online     ? "离线"
                      : m.faulted ? "故障"
                      : syncing   ? "同步中"
@@ -465,7 +500,7 @@ public:
             enable_.set_label(action);
         style(enable_, "canopy-primary", !m.enabled);
         enable_.set_sensitive(m.enabled || (idle && m.synced && !m.faulted));
-        robstride::update_zero(zero_, m, idle);
+        robstride::update_zero(zero_, m, idle, cybergear_);
         remove_.set_sensitive(!upgrading(s) && !m.enabled && !m.pending);
         alert_.set_visible(m.faulted);
         text(fault_, "故障：" + m.fault_text);
@@ -487,7 +522,7 @@ public:
     DeviceBrandMeta brand_meta() const override {
         return {"robstride",
                 "灵足 RobStride",
-                "EL05 / RS00~06 / RS10P · 兼容 CyberGear",
+                "EL05 / RS00~06 / RS10P",
                 "CAN 2.0 Ext",
                 "/org/wispcan/canopy/brands/robstride.png",
                 "canopy-motor-symbolic",
@@ -495,7 +530,32 @@ public:
                 true};
     }
     DeviceBindForm* create_bind_form(CanopySession& s, std::function<void()> close) const override {
-        return Gtk::make_managed<RobStrideBindForm>(s, std::move(close));
+        return Gtk::make_managed<RobStrideBindForm>(s, std::move(close), false);
+    }
+    DeviceCardBase* create_card(CanopySession& s, const DeviceInstanceSnapshot& d) const override {
+        return Gtk::make_managed<RobStrideCard>(s, d);
+    }
+    DeviceDetailPanelBase* create_detail_panel(CanopySession& s,
+                                               const DeviceInstanceSnapshot& d) const override {
+        return make_robstride_detail_panel(s, d);
+    }
+};
+
+class CyberGearUi final : public IDeviceUiPlugin {
+public:
+    std::string_view family_id() const noexcept override { return "cybergear"; }
+    DeviceBrandMeta brand_meta() const override {
+        return {"cybergear",
+                "小米 CyberGear",
+                "微电机 · 运控 / 位置 / 速度 / 电流",
+                "CAN 2.0 Ext",
+                "/org/wispcan/canopy/brands/cybergear.png",
+                "canopy-motor-symbolic",
+                "CG",
+                true};
+    }
+    DeviceBindForm* create_bind_form(CanopySession& s, std::function<void()> close) const override {
+        return Gtk::make_managed<RobStrideBindForm>(s, std::move(close), true);
     }
     DeviceCardBase* create_card(CanopySession& s, const DeviceInstanceSnapshot& d) const override {
         return Gtk::make_managed<RobStrideCard>(s, d);
@@ -508,5 +568,8 @@ public:
 } // namespace
 std::shared_ptr<const IDeviceUiPlugin> make_robstride_ui() {
     return std::make_shared<RobStrideUi>();
+}
+std::shared_ptr<const IDeviceUiPlugin> make_cybergear_ui() {
+    return std::make_shared<CyberGearUi>();
 }
 } // namespace canopy::ui

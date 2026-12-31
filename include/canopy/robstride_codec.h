@@ -41,11 +41,14 @@ inline constexpr std::array<Preset, 10> presets{{
 constexpr const Preset& preset(RobStrideModel m) {
     return presets.at(size_t(m));
 }
+constexpr bool is_cybergear(RobStrideModel m) {
+    return m == RobStrideModel::CyberGear;
+}
 constexpr bool valid_ids(uint8_t motor, uint8_t host) {
     return motor && motor <= 253 && host <= 253 && motor != host;
 }
-constexpr bool valid_mode(uint8_t value) {
-    return value <= 3 || value == 5;
+constexpr bool valid_mode(uint8_t value, bool cybergear = false) {
+    return value <= 3 || (!cybergear && value == 5);
 }
 
 enum class Comm : uint8_t {
@@ -82,12 +85,14 @@ constexpr uint8_t status(const CanFrame& f) {
 bool valid_frame(const CanFrame&);
 bool is_version(const CanFrame&);
 bool is_report_request(const CanFrame&);
+bool is_cybergear_baudrate_request(const CanFrame&);
 std::string_view command_name(Comm);
 CanFrame frame(Comm, uint16_t extra, uint8_t target);
 CanFrame request(Comm, uint8_t host, uint8_t motor, uint8_t arg = 0);
 CanFrame version_request(uint8_t host, uint8_t motor);
+CanFrame cybergear_baudrate_request(uint8_t host, uint8_t motor, uint8_t code);
 
-enum class Type : uint8_t { U8, U16, U32, F32 };
+enum class Type : uint8_t { U8, U16, I16, U32, F32 };
 struct ParamMeta {
     uint16_t index;
     std::string_view name, label_zh;
@@ -95,11 +100,13 @@ struct ParamMeta {
     bool writable;
     double min, max;
     std::string_view unit{};
-    bool accepts(double value) const;
+    bool accepts(double value, bool cybergear = false) const;
 };
 using ParamTable = std::array<ParamMeta, 28>;
+using CyberGearParamTable = std::array<ParamMeta, 18>;
 ParamTable parameters(const RobStrideLimits& = {});
-const ParamMeta* parameter(uint16_t index); // EL05 defaults; types are common to all models
+CyberGearParamTable cybergear_parameters(const RobStrideLimits& = preset(RobStrideModel::CyberGear).limits);
+const ParamMeta* parameter(uint16_t index); // Types are common across RobStride and CyberGear
 uint16_t index(const CanFrame&);
 double value(const CanFrame&);
 CanFrame read_param(uint8_t host, uint8_t motor, uint16_t index);

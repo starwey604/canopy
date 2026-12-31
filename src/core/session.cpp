@@ -238,8 +238,7 @@ struct CanopySession::Impl {
             }
             auto family = registry.find(c.family_id);
             c.bound = family && std::ranges::any_of(drivers, [&](auto& pair) {
-                          return pair.second->family_id() == c.family_id &&
-                                 family->matches_candidate(*pair.second, c);
+                          return family->matches_candidate(*pair.second, c);
                       });
             s.discoveries.push_back(c);
         }
@@ -334,7 +333,8 @@ struct CanopySession::Impl {
                 bool armed = d->enabled();
                 decoded |= d->on_rx_frame(f, row.decoded_summary);
                 // RX can trip protection between deadlines, even on a 50 ms control period.
-                if (armed && !d->enabled() && d->faulted() && d->family_id() == "robstride") {
+                if (armed && !d->enabled() && d->faulted() &&
+                    (d->family_id() == "robstride" || d->family_id() == "cybergear")) {
                     auto stop = context(true);
                     d->disarm("电机故障已保护", true, stop);
                     require(stop.flush(), "RobStride protection stop failed");
@@ -1370,9 +1370,11 @@ uint64_t CanopySession::bind_device(std::string_view family_id, std::string name
         auto driver = family->create(std::move(name), config);
         require(driver && driver->family_id() == family_id, "Invalid device driver");
         driver->configure_bus(p.s.config.fd);
-        if (!p.s.connected && (family_id == "damiao" || family_id == "lingkong" || family_id == "robstride"))
+        if (!p.s.connected &&
+            (family_id == "damiao" || family_id == "lingkong" || family_id == "robstride" ||
+             family_id == "cybergear"))
             driver->on_disconnect();
-        if (family_id == "robstride") {
+        if (family_id == "robstride" || family_id == "cybergear") {
             auto m = std::static_pointer_cast<const RobStrideState>(driver->snapshot());
             require(robstride_binding_error(p.s.devices, m->binding).empty(), "RobStride ID conflict");
         }
@@ -1449,7 +1451,7 @@ bool CanopySession::send_device_command(uint64_t id, std::any cmd) {
         auto* rs = std::any_cast<RobStrideCommand>(&cmd);
         if (rs) {
             auto& driver = *impl_->drivers.at(id);
-            require(driver.family_id() == "robstride", "Invalid device");
+            require(driver.family_id() == "robstride" || driver.family_id() == "cybergear", "Invalid device");
             if (auto change = std::get_if<RobStrideSetCanId>(rs)) {
                 auto next = std::static_pointer_cast<const RobStrideState>(driver.snapshot())->binding;
                 next.motor_id = change->new_id;

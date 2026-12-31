@@ -258,7 +258,9 @@ int main() try {
         return count;
     };
     CHECK(visible() == 9);
-    for (auto id : {"cybergear", "odrive", "cubemars", "moteus", "vesc"}) {
+    auto& cg = widget<Gtk::Button>(grid, "brand-tile-cybergear");
+    CHECK(cg.is_sensitive() && contains(cg, "可用"));
+    for (auto id : {"odrive", "cubemars", "moteus", "vesc"}) {
         auto& tile = widget<Gtk::Button>(grid, (std::string("brand-tile-") + id).c_str());
         CHECK(!tile.is_sensitive() && contains(tile, "敬请期待"));
     }
@@ -268,7 +270,7 @@ int main() try {
     CHECK(!visible() && contains(catalog, "未找到匹配的电机品牌"));
     search.set_text("");
     click(catalog, "仅看可用");
-    CHECK(visible() == 4);
+    CHECK(visible() == 5);
     click(catalog, "仅看可用");
     CHECK(visible() == 9);
     click(dm);

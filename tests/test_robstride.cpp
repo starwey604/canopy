@@ -476,6 +476,138 @@ void session() {
     eventually([&] { return state(a)->velocity > 2 && state(a)->params[5] == 2; });
     CHECK(s.set_device_enabled(a, false));
 }
+void cybergear() {
+    auto& reg = default_device_registry();
+    auto family = reg.find("cybergear");
+    CHECK(family && family->display_name() == "小米 CyberGear");
+    CHECK(rs::cybergear_parameters().size() == 18);
+    CHECK(rs::valid_mode(0, true) && rs::valid_mode(1, true) && rs::valid_mode(2, true) &&
+          rs::valid_mode(3, true) && !rs::valid_mode(5, true));
+    auto baud = rs::cybergear_baudrate_request(253, 2, 2);
+    check(baud, 0x1600fd02, {2});
+    CHECK(rs::is_cybergear_baudrate_request(baud));
+    CHECK(!rs::is_cybergear_baudrate_request(rs::request(SaveParams, 253, 2)));
+    std::string decoded;
+    CHECK(reg.decode_frame_summary(baud, decoded) && decoded.contains("修改波特率 2"));
+    auto rot = rs::write_param(253, 2, 0x701d, -3);
+    check(rot, 0x1200fd02, {0x1d, 0x70, 0, 0, 0xfd, 0xff});
+    CHECK(rs::value(rot) == -3);
+
+    VirtualCanBus bus;
+    auto d = family->create("cg", RobStrideBindConfig{2, 253, RobStrideModel::CyberGear});
+    CHECK(d->family_id() == "cybergear" && d->model() == "CyberGear");
+    auto state = [&] { return std::static_pointer_cast<const RobStrideState>(d->snapshot()); };
+    std::array<CanFrame, 10> sent{};
+    size_t n{};
+    std::string sum;
+    TxBusContext tx([&](auto frames) {
+        for (auto& f : frames) {
+            sent.at(n++) = f;
+            auto r = bus.transmit(f);
+            CHECK(r && d->on_rx_frame(*r, sum));
+            CHECK(sum.starts_with("CyberGear #"));
+        }
+        return true;
+    });
+    auto tick = [&](int count = 1, double dt = .005) {
+        while (count--) {
+            n = 0;
+            d->tick(dt, tx);
+            CHECK(tx.flush());
+            bus.advance(dt);
+        }
+    };
+    tick(13);
+    CHECK(state()->synced && !state()->pending && state()->anchored && state()->fw_version.empty());
+    CHECK(state()->vbus == 24 && state()->params[0x1e] == 30 && state()->params[0x1f] == 1 &&
+          state()->params[0x1d] == 0 && !state()->params[0x22] && !state()->params[0x24]);
+
+    // Unsupported RobStride extensions must be rejected on CyberGear.
+    CHECK(!d->apply_command(RobStrideCommand{Mode::PositionCSP}, tx));
+    CHECK(!d->apply_command(RobStrideCommand{RobStrideSaveParams{}}, tx));
+    CHECK(!d->apply_command(RobStrideCommand{RobStrideActiveReport{true}}, tx));
+    CHECK(!d->apply_command(RobStrideCommand{RobStrideSetProtocol{1}}, tx));
+    CHECK(!d->apply_command(RobStrideCommand{RobStrideReadParam{0x7024}}, tx));
+    CHECK(!d->apply_command(RobStrideCommand{RobStrideWriteParam{0x7022, 10}}, tx));
+    CHECK(!d->apply_command(RobStrideCommand{RobStrideWriteParam{0x7005, 5}}, tx));
+
+    // ReadAllParams reads the 18 CyberGear registers, including signed int16 rotation (0x701D).
+    CHECK(d->apply_command(RobStrideCommand{RobStrideReadAllParams{}}, tx));
+    tick(18);
+    CHECK(!state()->pending && state()->last_status == RobStrideStatus::Ok);
+    for (auto& m : rs::cybergear_parameters())
+        CHECK(state()->params[m.index - 0x7000]);
+    CHECK(d->apply_command(RobStrideCommand{RobStrideWriteParam{0x701d, -3}}, tx));
+    tick(2);
+    CHECK(!state()->pending && state()->last_status == RobStrideStatus::Ok && state()->params[0x1d] == -3);
+
+    // Velocity mode writes only 0x7018 + 0x700A (no 0x7022 acc_rad).
+    CHECK(d->apply_command(RobStrideCommand{Mode::Velocity}, tx));
+    tick(2);
+    CHECK(state()->mode == Mode::Velocity && state()->params[5] == 2);
+    CHECK(d->set_enabled(true, tx) && tx.flush());
+    CHECK(d->apply_command(RobStrideCommand{RobStrideVelocity{10, 5, 0}}, tx));
+    tick();
+    CHECK(n == 2 && rs::index(sent[0]) == 0x7018 && rs::index(sent[1]) == 0x700a);
+    tick(80);
+    CHECK(state()->velocity > 8);
+
+    // Position mode (run_mode = 1) writes 0x7017 limit_spd + 0x7016 loc_ref and permits SetZero.
+    CHECK(d->apply_command(RobStrideCommand{Mode::PositionPP}, tx));
+    CHECK(!d->enabled());
+    tick(2);
+    CHECK(state()->mode == Mode::PositionPP && state()->params[5] == 1);
+    CHECK(d->apply_command(RobStrideCommand{RobStrideSetZero{}}, tx));
+    tick();
+    CHECK(rs::comm(sent[0]) == SetZero && state()->position == 0 && state()->csp.p_des == 0);
+    CHECK(d->set_enabled(true, tx) && tx.flush());
+    CHECK(d->apply_command(RobStrideCommand{RobStrideCSP{2.5, 12}}, tx));
+    tick();
+    CHECK(n == 2 && rs::index(sent[0]) == 0x7017 && rs::index(sent[1]) == 0x7016);
+    tick(200);
+    CHECK(std::abs(state()->position - 2.5) < .05);
+    CHECK(d->set_enabled(false, tx) && tx.flush());
+
+    // Type 22 baudrate modification returns Type 0 identity ACK on CyberGear.
+    CHECK(d->apply_command(RobStrideCommand{RobStrideSetBaudrate{2}}, tx));
+    tick();
+    check(sent[0], 0x1600fd02, {2});
+    CHECK(!state()->pending && state()->last_status == RobStrideStatus::Ok);
+
+    // Fault report trips protection and ClearFaults recovers.
+    CHECK(d->set_enabled(true, tx) && tx.flush());
+    CHECK(bus.inject_robstride_fault(2, 0x14000, 0));
+    bus.poll_periodic(0, [&](const CanFrame& f) {
+        if (f.extended)
+            CHECK(d->on_rx_frame(f, sum));
+    });
+    CHECK(!d->enabled() && d->faulted() && d->fault_text().contains("A相"));
+    tick();
+    check(sent[0], 0x0400fd02);
+    CHECK(d->apply_command(RobStrideCommand{RobStrideClearFaults{}}, tx));
+    tick();
+    check(sent[0], 0x0400fd02, {1});
+    CHECK(!d->faulted());
+
+    // Session integration: ID conflict across robstride & cybergear, offline preview, and motion.
+    CanopySession s(std::make_shared<VirtualUsbTransport>());
+    auto cg = s.bind_device("cybergear", "小米 CyberGear #2", RobStrideBindConfig{2});
+    CHECK(cg && !s.bind_device("robstride", "dup", RobStrideBindConfig{2}));
+    CHECK(s.send_device_command(cg, RobStrideCommand{Mode::PositionPP}));
+    CHECK(!s.send_device_command(cg, RobStrideCommand{Mode::PositionCSP}));
+    CHECK(s.connect("virtual://wispcan-fd", {.fd = true}));
+    auto cg_state = [&] {
+        auto snap = s.snapshot();
+        auto it = std::ranges::find(snap.devices, cg, &DeviceInstanceSnapshot::instance_id);
+        CHECK(it != snap.devices.end());
+        return std::static_pointer_cast<const RobStrideState>(it->state);
+    };
+    eventually([&] { return cg_state()->synced && cg_state()->vbus == 24; });
+    CHECK(s.set_device_enabled(cg, true));
+    CHECK(s.send_device_command(cg, RobStrideCommand{RobStrideCSP{1.5, 10}}));
+    eventually([&] { return cg_state()->position > .5 && cg_state()->params[5] == 1; });
+    CHECK(s.set_device_enabled(cg, false));
+}
 } // namespace
 int main() try {
     golden();
@@ -484,5 +616,6 @@ int main() try {
     timing_and_failures();
     discovery();
     session();
+    cybergear();
 }
 TEST_END

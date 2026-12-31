@@ -39,18 +39,18 @@ class ParamRow final : public Gtk::Box {
     Gtk::Label* display_{};
     Gtk::Button* write_{};
     std::optional<double> last_;
-    bool mode_{};
+    bool mode_{}, cybergear_{};
 
     double value() const {
         if (spin_)
             return spin_->get_value();
         auto i = choice_->get_selected();
-        return mode_ ? run_modes.at(i) : i;
+        return mode_ ? (cybergear_ ? i : run_modes.at(i)) : i;
     }
 
 public:
-    ParamRow(const rs::ParamMeta& meta, std::function<void(RobStrideWriteParam)> send)
-        : Gtk::Box(vertical, 3), mode_(meta.index == 0x7005) {
+    ParamRow(const rs::ParamMeta& meta, std::function<void(RobStrideWriteParam)> send, bool cybergear = false)
+        : Gtk::Box(vertical, 3), mode_(meta.index == 0x7005), cybergear_(cybergear) {
         std::string name(meta.name);
         auto title = std::format("0x{:04X}  {} · {} {}", meta.index, meta.name, meta.label_zh, meta.unit);
         auto& caption = label(title, "canopy-muted");
@@ -65,9 +65,12 @@ public:
         auto& r = row(*this);
         if (meta.type == rs::Type::U8) {
             std::vector<Glib::ustring> labels{"0 关闭", "1 开启"};
-            if (mode_)
-                labels = {"0 运控", "1 位置PP", "2 速度", "3 电流", "5 位置CSP"};
-            else if (meta.index == 0x7029)
+            if (mode_) {
+                if (cybergear_)
+                    labels = {"0 运控", "1 位置", "2 速度", "3 电流"};
+                else
+                    labels = {"0 运控", "1 位置PP", "2 速度", "3 电流", "5 位置CSP"};
+            } else if (meta.index == 0x7029)
                 labels = {"0 · [0, 2π)", "1 · [-π, π)"};
             choice_ = Gtk::make_managed<Gtk::DropDown>(labels);
             choice_->set_name(name);
@@ -76,7 +79,7 @@ public:
         } else {
             spin_ = Gtk::make_managed<Gtk::SpinButton>();
             bool fp = meta.type == rs::Type::F32;
-            numeric(*spin_, meta.min, meta.max, fp ? .01 : 1, fp ? 4 : 0, std::max(0., meta.min));
+            numeric(*spin_, meta.min, meta.max, fp ? .01 : 1, fp ? 4 : 0, std::clamp(0., meta.min, meta.max));
             spin_->set_width_chars(10);
             spin_->set_max_width_chars(14);
             spin_->set_hexpand(true);
@@ -112,7 +115,7 @@ public:
                 if (spin_)
                     spin_->set_value(*readback);
                 else
-                    choice_->set_selected(mode_ && *readback == 5 ? 4 : unsigned(*readback));
+                    choice_->set_selected(mode_ && !cybergear_ && *readback == 5 ? 4 : unsigned(*readback));
                 last_ = readback;
             }
         }
@@ -124,6 +127,7 @@ class RobStrideDetailPanel final : public DeviceDetailPanelBase {
     CanopySession& session_;
     uint64_t id_;
     RobStrideBindConfig binding_;
+    bool cybergear_{};
     Gtk::Label model_, version_, uid_, mode_state_, power_, faults_, status_, id_error_;
     Gtk::Box quick_{vertical, 5}, local_{vertical, 6}, params_{vertical, 7}, service_{vertical, 7};
     Gtk::SpinButton period_, motor_id_;
@@ -187,7 +191,8 @@ class RobStrideDetailPanel final : public DeviceDetailPanelBase {
         for (auto w : {&model_, &version_, &uid_, &mode_state_, &power_, &faults_})
             w->add_css_class("canopy-mono");
         field(info, "型号 · 减速比", model_);
-        field(info, "固件版本", version_);
+        if (!cybergear_)
+            field(info, "固件版本", version_);
         field(info, "MCU UID", uid_);
         uid_.set_selectable(true);
         field(info, "运行状态", mode_state_);
@@ -201,7 +206,8 @@ class RobStrideDetailPanel final : public DeviceDetailPanelBase {
         button(tools, "同步基础信息", [this] { send(RobStrideSyncEssentials{}); });
         button(tools, "清除故障", [this] { send(RobStrideClearFaults{}); });
         info.append(quick_);
-        report_ = &button(info, "开启主动上报", [this] { send(RobStrideActiveReport{!active_report_}); });
+        if (!cybergear_)
+            report_ = &button(info, "开启主动上报", [this] { send(RobStrideActiveReport{!active_report_}); });
     }
     void local_config() {
         section(local_, "本地驱动与量程配置");
@@ -218,36 +224,63 @@ class RobStrideDetailPanel final : public DeviceDetailPanelBase {
     void parameters() {
         auto& body = box(6, vertical);
         section(body, "参数表");
-        body.append(label("Type 17 / 18 / 22 · 先读取，再写 RAM", "canopy-muted"));
+        body.append(label(cybergear_ ? "Type 17 / 18 · 先读取，再写 RAM（断电不保存）"
+                                     : "Type 17 / 18 / 22 · 先读取，再写 RAM",
+                          "canopy-muted"));
         status_.set_wrap(true);
         status_.set_xalign(0);
         body.append(status_);
         body.append(params_);
         auto& tools = row(params_);
         button(tools, "全部读取", [this] { send(RobStrideReadAllParams{}); });
-        save_ = &button(tools, "保存到 Flash", [this] {
-            confirm(flash_prompt_, "确认将设备 RAM 参数保存到 Flash？未写入 RAM 的编辑不会保存。",
-                    RobStrideSaveParams{});
-        });
-        prompt(params_, flash_prompt_);
-        constexpr const char* titles[]{"模式与限幅 (0x7005~0x7018)", "三环 PID 与滤波 (0x7010~0x7021)",
-                                       "轨迹与通信/零点 (0x7022~0x702E)", "只读遥测参数 (0x7019~0x701C)"};
-        std::array<Gtk::Box*, 4> lists{};
-        for (size_t i = 0; i < lists.size(); ++i) {
-            auto& group = *Gtk::make_managed<Gtk::Expander>(titles[i]);
-            lists[i] = &box(8, vertical);
-            group.set_child(*lists[i]);
-            params_.append(group);
+        if (!cybergear_) {
+            save_ = &button(tools, "保存到 Flash", [this] {
+                confirm(flash_prompt_, "确认将设备 RAM 参数保存到 Flash？未写入 RAM 的编辑不会保存。",
+                        RobStrideSaveParams{});
+            });
+            prompt(params_, flash_prompt_);
         }
-        for (auto& meta : rs::parameters(binding_.limits())) {
-            auto i = meta.index;
-            int group = !meta.writable                                ? 3
-                        : i >= 0x7022                                 ? 2
-                        : (i >= 0x7010 && i <= 0x7014) || i >= 0x701e ? 1
-                                                                      : 0;
-            auto* editor = Gtk::make_managed<ParamRow>(meta, [this](RobStrideWriteParam cmd) { send(cmd); });
-            lists[group]->append(*editor);
-            rows_[i - 0x7000] = editor;
+        if (cybergear_) {
+            constexpr const char* titles[]{"模式与限幅 (0x7005~0x7018)", "三环 PID 与滤波 (0x7010~0x7020)",
+                                           "圈数与遥测参数 (0x7019~0x701D)"};
+            std::array<Gtk::Box*, 3> lists{};
+            for (size_t i = 0; i < lists.size(); ++i) {
+                auto& group = *Gtk::make_managed<Gtk::Expander>(titles[i]);
+                lists[i] = &box(8, vertical);
+                group.set_child(*lists[i]);
+                params_.append(group);
+            }
+            for (auto& meta : rs::cybergear_parameters(binding_.limits())) {
+                auto i = meta.index;
+                int group = (!meta.writable || i == 0x701d)                   ? 2
+                            : (i >= 0x7010 && i <= 0x7014) || i >= 0x701e     ? 1
+                                                                              : 0;
+                auto* editor =
+                    Gtk::make_managed<ParamRow>(meta, [this](RobStrideWriteParam cmd) { send(cmd); }, true);
+                lists[group]->append(*editor);
+                rows_[i - 0x7000] = editor;
+            }
+        } else {
+            constexpr const char* titles[]{"模式与限幅 (0x7005~0x7018)", "三环 PID 与滤波 (0x7010~0x7021)",
+                                           "轨迹与通信/零点 (0x7022~0x702E)", "只读遥测参数 (0x7019~0x701C)"};
+            std::array<Gtk::Box*, 4> lists{};
+            for (size_t i = 0; i < lists.size(); ++i) {
+                auto& group = *Gtk::make_managed<Gtk::Expander>(titles[i]);
+                lists[i] = &box(8, vertical);
+                group.set_child(*lists[i]);
+                params_.append(group);
+            }
+            for (auto& meta : rs::parameters(binding_.limits())) {
+                auto i = meta.index;
+                int group = !meta.writable                                ? 3
+                            : i >= 0x7022                                 ? 2
+                            : (i >= 0x7010 && i <= 0x7014) || i >= 0x701e ? 1
+                                                                          : 0;
+                auto* editor =
+                    Gtk::make_managed<ParamRow>(meta, [this](RobStrideWriteParam cmd) { send(cmd); }, false);
+                lists[group]->append(*editor);
+                rows_[i - 0x7000] = editor;
+            }
         }
     }
     bool validate_id(const SessionSnapshot& snap) {
@@ -287,39 +320,47 @@ class RobStrideDetailPanel final : public DeviceDetailPanelBase {
             cancel();
             validate_id(session_.snapshot());
         });
-        service_.append(label("修改波特率 (Type 23)", "canopy-muted"));
+        service_.append(label(cybergear_ ? "修改波特率 (Type 22 · 固件 ≥ 1.2.1.5)" : "修改波特率 (Type 23)",
+                              "canopy-muted"));
         auto& bus = row(service_);
         bus.append(baud_);
         button(bus, "修改波特率", [this] {
             constexpr int rates[]{1000, 500, 250, 125};
             auto i = baud_.get_selected();
-            confirm(service_prompt_,
-                    std::format("确认改为 {} kbps？请同步调整适配器波特率，否则将失去通信。", rates[i]),
-                    RobStrideSetBaudrate{uint8_t(i + 1)});
+            auto msg =
+                cybergear_
+                    ? std::format("确认改为 {} kbps？（仅固件 ≥ 1.2.1.5 支持，断电重启生效；请同步调整适配器波特率）",
+                                  rates[i])
+                    : std::format("确认改为 {} kbps？请同步调整适配器波特率，否则将失去通信。", rates[i]);
+            confirm(service_prompt_, msg, RobStrideSetBaudrate{uint8_t(i + 1)});
         });
-        service_.append(unlock_);
-        service_.append(protocol_);
-        switch_protocol_ = &button(service_, "切换通信协议 (Type 25)", [this] {
-            if (!unlock_.get_active())
-                return;
-            constexpr const char* names[]{"私有协议", "CANopen", "MIT 标准帧"};
-            auto i = protocol_.get_selected();
-            confirm(service_prompt_,
-                    std::format("确认切换至{}？断电重启生效。切换后当前驱动可能无法再连接电机。", names[i]),
-                    RobStrideSetProtocol{uint8_t(i)});
-        });
-        switch_protocol_->set_sensitive(false);
-        unlock_.signal_toggled().connect([this] {
-            cancel();
-            switch_protocol_->set_sensitive(unlock_.get_active());
-        });
-        for (auto w : {&baud_, &protocol_})
-            w->property_selected().signal_changed().connect(
+        if (!cybergear_) {
+            service_.append(unlock_);
+            service_.append(protocol_);
+            switch_protocol_ = &button(service_, "切换通信协议 (Type 25)", [this] {
+                if (!unlock_.get_active())
+                    return;
+                constexpr const char* names[]{"私有协议", "CANopen", "MIT 标准帧"};
+                auto i = protocol_.get_selected();
+                confirm(service_prompt_,
+                        std::format("确认切换至{}？断电重启生效。切换后当前驱动可能无法再连接电机。", names[i]),
+                        RobStrideSetProtocol{uint8_t(i)});
+            });
+            switch_protocol_->set_sensitive(false);
+            unlock_.signal_toggled().connect([this] {
+                cancel();
+                switch_protocol_->set_sensitive(unlock_.get_active());
+            });
+            protocol_.property_selected().signal_changed().connect(
                 sigc::mem_fun(*this, &RobStrideDetailPanel::cancel));
+        }
+        baud_.property_selected().signal_changed().connect(
+            sigc::mem_fun(*this, &RobStrideDetailPanel::cancel));
         prompt(service_, service_prompt_);
         maintenance_.property_expanded().signal_changed().connect([this] {
             cancel();
-            unlock_.set_active(false);
+            if (switch_protocol_)
+                unlock_.set_active(false);
         });
     }
     void show_status(const RobStrideState& m) {
@@ -349,7 +390,8 @@ class RobStrideDetailPanel final : public DeviceDetailPanelBase {
 public:
     RobStrideDetailPanel(CanopySession& s, const DeviceInstanceSnapshot& dev)
         : DeviceDetailPanelBase(vertical, 10), session_(s), id_(dev.instance_id),
-          binding_(std::static_pointer_cast<const RobStrideState>(dev.state)->binding), limits_(binding_) {
+          binding_(std::static_pointer_cast<const RobStrideState>(dev.state)->binding),
+          cybergear_(dev.family_id == "cybergear" || rs::is_cybergear(binding_.model)), limits_(binding_) {
         set_margin(12);
         set_valign(Gtk::Align::START);
         add_css_class("canopy-rs-panel");
@@ -368,24 +410,37 @@ public:
         bool maintenance_ready = idle_ && m.synced && !m.faulted;
         if (!maintenance_ready) {
             cancel();
-            unlock_.set_active(false);
+            if (switch_protocol_)
+                unlock_.set_active(false);
         }
         show_status(m);
         quick_.set_sensitive(idle_);
         active_report_ = m.active_report;
-        auto action = active_report_ ? "关闭主动上报" : "开启主动上报";
-        if (report_->get_label() != action)
-            report_->set_label(action);
-        report_->set_sensitive(ready);
+        if (report_) {
+            auto action = active_report_ ? "关闭主动上报" : "开启主动上报";
+            if (report_->get_label() != action)
+                report_->set_label(action);
+            report_->set_sensitive(ready);
+        }
         local_.set_sensitive(!m.enabled && (ready || !snap.connected));
         params_.set_sensitive(idle_);
-        save_->set_sensitive(maintenance_ready);
-        for (auto& meta : rs::parameters(m.binding.limits())) {
-            auto i = meta.index - 0x7000;
-            rows_[i]->update(meta, m.params[i]);
+        if (save_)
+            save_->set_sensitive(maintenance_ready);
+        if (cybergear_) {
+            for (auto& meta : rs::cybergear_parameters(m.binding.limits())) {
+                auto i = meta.index - 0x7000;
+                if (rows_[i])
+                    rows_[i]->update(meta, m.params[i]);
+            }
+        } else {
+            for (auto& meta : rs::parameters(m.binding.limits())) {
+                auto i = meta.index - 0x7000;
+                if (rows_[i])
+                    rows_[i]->update(meta, m.params[i]);
+            }
         }
         service_.set_sensitive(maintenance_ready);
-        robstride::update_zero(*zero_, m, idle_);
+        robstride::update_zero(*zero_, m, idle_, cybergear_);
         validate_id(snap);
     }
 };

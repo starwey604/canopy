@@ -46,7 +46,8 @@ timing limits.
 | Damiao (V1.3) | DM4310 and compatible | MIT, position-velocity, velocity, hybrid | [damiao.md](docs/motors/damiao.md) |
 | DJI RoboMaster | C610/M2006, C620/M3508, GM6020 | Direct, velocity, position, host 1 kHz MIT | [dji-robomaster.md](docs/motors/dji-robomaster.md) |
 | LingKong (LK-Tech) | MS, MF, MHF, MG (V2.36 / V2.40) | Current / voltage, velocity, multi/single-turn position, incremental | [lingkong.md](docs/motors/lingkong.md) |
-| RobStride | EL05, RS00–RS06, RS10P, CyberGear | MIT motion control, current, velocity, position CSP / PP | [robstride.md](docs/motors/robstride.md) |
+| RobStride | EL05, RS00–RS06, RS10P | MIT motion control, current, velocity, position CSP / PP | [robstride.md](docs/motors/robstride.md) |
+| Xiaomi CyberGear | CyberGear micro actuator | MIT motion control, current, velocity, position | [cybergear.md](docs/motors/cybergear.md) |
 
 Read [docs/safety.md](docs/safety.md) before enabling any physical motor.
 

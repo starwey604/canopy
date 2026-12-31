@@ -30,7 +30,8 @@ Canopy 是基于 GTKmm 4 与 C++23 的跨平台 CAN 总线调试与电机控制�
 | [达妙 Damiao](motors/damiao.md) | V1.3 协议四模式控制、寄存器读写与 Flash 保存 |
 | [DJI RoboMaster](motors/dji-robomaster.md) | C610/M2006、C620/M3508、GM6020 电流环/电压环与 OnePID / MIT 控制 |
 | [翎控 LingKong](motors/lingkong.md) | MS / MF / MHF / MG 系列、V2.36 与 V2.40 协议自动探测与维护 |
-| [灵足 RobStride](motors/robstride.md) | EL05 / RS 系列 / CyberGear 五种模式、参数表与主动上报 |
+| [灵足 RobStride](motors/robstride.md) | EL05 / RS 系列五种模式、参数表与主动上报 |
+| [小米 CyberGear](motors/cybergear.md) | CyberGear 微电机四种模式、18 项参数表与维护 |
 
 ## 开发者文档
 

@@ -35,7 +35,8 @@ Canopy 是一款基于 GTKmm 4 和 C++23 构建的跨平台 CAN / CAN FD 调试�
 | 达妙 Damiao（V1.3） | DM4310 及兼容型号 | MIT、位置速度、速度、力位混控 | [damiao.md](docs/motors/damiao.md) |
 | 大疆 DJI RoboMaster | C610/M2006、C620/M3508、GM6020 | 直接驱动、速度、位置、主机 1 kHz MIT | [dji-robomaster.md](docs/motors/dji-robomaster.md) |
 | 翎控 LingKong（LK-Tech） | MS、MF、MHF、MG（V2.36 / V2.40） | 电流 / 开环电压、速度、多圈 / 单圈位置、增量 | [lingkong.md](docs/motors/lingkong.md) |
-| 灵足 RobStride | EL05、RS00–RS06、RS10P、CyberGear | 运控 MIT、电流、速度、位置 CSP / PP | [robstride.md](docs/motors/robstride.md) |
+| 灵足 RobStride | EL05、RS00–RS06、RS10P | 运控 MIT、电流、速度、位置 CSP / PP | [robstride.md](docs/motors/robstride.md) |
+| 小米 CyberGear | CyberGear 微电机 | 运控 MIT、电流、速度、位置 | [cybergear.md](docs/motors/cybergear.md) |
 
 在实机使能任何电机前，请先阅读 [docs/safety.md](docs/safety.md)。
 

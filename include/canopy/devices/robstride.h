@@ -90,6 +90,7 @@ inline constexpr std::array<TelemetryChannelMeta, 8> kRobStrideTelemetryChannels
 std::string robstride_binding_error(std::span<const DeviceInstanceSnapshot>, const RobStrideBindConfig&,
                                     uint64_t skip = 0);
 std::shared_ptr<const IDeviceFamily> make_robstride_family();
+std::shared_ptr<const IDeviceFamily> make_cybergear_family();
 class VirtualRobStrideBusNode : public IVirtualBusNode {
 public:
     virtual bool inject_fault(uint8_t motor_id, uint32_t fault_mask, uint32_t warning_mask) = 0;

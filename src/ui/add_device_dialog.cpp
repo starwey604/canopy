@@ -18,7 +18,6 @@ std::vector<DeviceBrandMeta> build_brand_catalog(const DeviceUiRegistry& registr
             result.push_back({id, name, subtitle, protocol, "/org/wispcan/canopy/brands/" + id + ".png",
                               "canopy-motor-symbolic", monogram, false});
     };
-    planned("cybergear", "小米 CyberGear", "微电机 · 运控模式", "CAN 2.0 Ext", "CG");
     planned("lingkong", "翎控 LingKong", "LK / MG / MF 系列", "CAN 2.0", "LK");
     planned("odrive", "ODrive", "CANSimple 伺服驱动", "CAN / CAN FD", "OD");
     planned("cubemars", "CubeMars", "AK 系列准直驱", "CAN 2.0", "CM");

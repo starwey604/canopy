@@ -71,6 +71,7 @@ const DeviceRegistry& default_device_registry() {
         r.register_family(make_dji_rm_family());
         r.register_family(make_lingkong_family());
         r.register_family(make_robstride_family());
+        r.register_family(make_cybergear_family());
         r.register_family(make_damiao_family());
         return r;
     }();

@@ -1,6 +1,6 @@
 # 电机家族总览
 
-Canopy 内置四个常用 CAN 电机家族的协议解析、控制卡片与 **详情** 调参窗口。通过 **设备** 页面的 **添加设备** 目录或被动发现提示条即可绑定电机。
+Canopy 内置五个常用 CAN 电机家族的协议解析、控制卡片与 **详情** 调参窗口。通过 **设备** 页面的 **添加设备** 目录或被动发现提示条即可绑定电机。
 
 > [!CAUTION]
 > 使能电机前请先阅读 [安全规范与急停](../safety.md)。确保机械限位可靠、空载或已做好防护，并在硬件电源侧保留独立断电开关。
@@ -14,7 +14,8 @@ Canopy 内置四个常用 CAN 电机家族的协议解析、控制卡片与 **�
 | **达妙 Damiao** | Damiao V1.3 系列（如 DM4310） | CAN 2.0B / CAN FD | **MIT**、**位置速度**、**速度**、**力位混控** | [达妙 Damiao](damiao.md) |
 | **DJI RoboMaster** | C610/M2006、C620/M3508、GM6020（电流环 / 电压环） | CAN 2.0（1 Mbit/s） | **电流** / **电压**、**速度**、**位置**、**MIT**（主机 1 kHz 闭环） | [DJI RoboMaster](dji-robomaster.md) |
 | **翎控 LingKong** | MS / MF / MHF / MG（V2.36 & V2.40） | CAN 2.0（标准帧 / 扩展帧） | **电流** / **开环电压**、**速度**、**多圈位置**、**单圈位置**、**增量** | [翎控 LingKong](lingkong.md) |
-| **灵足 RobStride** | EL05、RS00–RS06、RS10P、兼容 CyberGear | CAN 2.0 扩展帧 | **运控 MIT**、**电流**、**速度**、**位置 CSP**、**位置 PP** | [灵足 RobStride](robstride.md) |
+| **灵足 RobStride** | EL05、RS00–RS06、RS10P | CAN 2.0 扩展帧 | **运控 MIT**、**电流**、**速度**、**位置 CSP**、**位置 PP** | [灵足 RobStride](robstride.md) |
+| **小米 CyberGear** | CyberGear 微电机 | CAN 2.0 扩展帧 | **运控 MIT**、**电流**、**速度**、**位置** | [小米 CyberGear](cybergear.md) |
 
 ## 通用交互说明
 

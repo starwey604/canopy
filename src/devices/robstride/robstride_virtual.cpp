@@ -1,5 +1,7 @@
 #include "canopy/devices/robstride.h"
 #include <algorithm>
+#include <cmath>
+#include <numbers>
 
 namespace canopy {
 namespace {
@@ -7,28 +9,36 @@ using enum rs::Comm;
 using Mode = RobStrideControlMode;
 struct Motor {
     uint8_t id, host{0xfd};
+    bool cybergear{};
     std::array<uint8_t, 8> uid;
     RobStrideLimits l;
-    rs::ParamTable table;
+    rs::ParamTable rs_table;
+    rs::CyberGearParamTable cg_table;
     std::array<double, 0x2f> p{}, flash{};
     bool enabled{}, active{}, report_fault{};
     uint8_t baud{1}, protocol{};
     rs::Faults faults{};
     RobStrideMotion motion{};
     double position{}, velocity{}, torque{}, temperature{26}, last_report{}, silence{};
+    std::span<const rs::ParamMeta> table() const noexcept {
+        if (cybergear)
+            return cg_table;
+        return rs_table;
+    }
 
     Motor(uint8_t id, RobStrideModel model, std::array<uint8_t, 8> uid)
-        : id(id), uid(uid), l(rs::preset(model).limits), table(rs::parameters(l)) {
+        : id(id), cybergear(rs::is_cybergear(model)), uid(uid), l(rs::preset(model).limits),
+          rs_table(rs::parameters(l)), cg_table(rs::cybergear_parameters(l)) {
         p[0x0b] = l.t_max;
         p[0x10] = .17;
         p[0x11] = .012;
         p[0x14] = p[0x21] = .1;
         p[0x17] = l.v_max;
         p[0x18] = l.i_max;
-        p[0x1c] = 48;
-        p[0x1e] = 40;
-        p[0x1f] = 6;
-        p[0x20] = .02;
+        p[0x1c] = cybergear ? 24 : 48;
+        p[0x1e] = cybergear ? 30 : 40;
+        p[0x1f] = cybergear ? 1 : 6;
+        p[0x20] = cybergear ? .002 : .02;
         p[0x22] = 20;
         p[0x24] = p[0x25] = p[0x2e] = 10;
         p[0x26] = 1;
@@ -55,12 +65,12 @@ struct Motor {
             } else if (mode() == Mode::Current) {
                 effort = p[6] * l.t_max / l.i_max;
             } else {
-                double target = p[0xa], accel = p[0x22];
+                double target = p[0xa], accel = cybergear ? 1000 : p[0x22];
                 if (mode() != Mode::Velocity) {
                     double error = p[0x16] - position;
                     double cap = p[0x17];
                     accel = 1000;
-                    if (mode() == Mode::PositionPP) {
+                    if (!cybergear && mode() == Mode::PositionPP) {
                         cap = std::min(p[0x24], std::sqrt(2 * p[0x2e] * std::abs(error)));
                         accel = std::abs(velocity) > cap ? p[0x2e] : p[0x25];
                     }
@@ -113,7 +123,7 @@ struct Motor {
         }
         silence = 0;
         auto arg = f.data[6];
-        if (op >= SaveParams && !matches(rs::request(op, host, id, arg)))
+        if (!cybergear && op >= SaveParams && !matches(rs::request(op, host, id, arg)))
             return {};
         switch (op) {
         case GetDeviceId:
@@ -132,7 +142,7 @@ struct Motor {
             }
             break;
         case Stop:
-            if (matches(rs::version_request(host, id))) {
+            if (!cybergear && matches(rs::version_request(host, id))) {
                 auto r = feedback();
                 r.data = {0, 0xc4, 0x56, 1, 0, 6, 1};
                 return r;
@@ -142,10 +152,10 @@ struct Motor {
                 faults = {};
             break;
         case SetZero:
-            if (mode() == Mode::PositionPP || f.data[0] != 1)
+            if ((!cybergear && mode() == Mode::PositionPP) || f.data[0] != 1)
                 return {};
             motion = {};
-            position = p[0x16] = p[6] = p[0xa] = 0;
+            position = p[0x16] = p[6] = p[0xa] = p[0x1d] = 0;
             break;
         case SetCanId:
             if (!rs::valid_ids(rs::status(f), host))
@@ -155,35 +165,50 @@ struct Motor {
         case ReadParam:
         case WriteParam: {
             auto i = rs::index(f);
-            auto m = std::ranges::find(table, i, &rs::ParamMeta::index);
+            auto meta = table();
+            auto m = std::ranges::find(meta, i, &rs::ParamMeta::index);
             if (op == ReadParam) {
                 p[0x19] = position;
                 p[0x1a] = torque * l.i_max / l.t_max;
                 p[0x1b] = velocity;
-                if (m == table.end())
+                if (cybergear && i == 0x701d)
+                    return rs::param_reply(id, host, i,
+                                           std::trunc(position / (2 * std::numbers::pi)) + p[0x1d]);
+                if (m == meta.end())
                     return rs::param_reply(id, host, i, {});
                 return rs::param_reply(id, host, i, p[i - 0x7000]);
             }
             auto v = rs::value(f);
-            if (m == table.end() || !m->accepts(v) || (enabled && i == 0x7005))
+            if (m == meta.end() || !m->accepts(v, cybergear) || (enabled && i == 0x7005))
                 return {};
-            p[i - 0x7000] = v;
+            if (cybergear && i == 0x701d)
+                p[0x1d] = v - std::trunc(position / (2 * std::numbers::pi));
+            else
+                p[i - 0x7000] = v;
             break;
         }
-        case SaveParams: flash = p; break;
+        case SaveParams:
+            if (cybergear) {
+                if (!rs::is_cybergear_baudrate_request(f))
+                    return {};
+                baud = f.data[0];
+                return identity();
+            }
+            flash = p;
+            break;
         case SetBaudrate:
-            if (arg < 1 || arg > 4)
+            if (cybergear || arg < 1 || arg > 4)
                 return {};
             baud = arg;
             return identity();
         case ActiveReport:
-            if (arg > 1)
+            if (cybergear || arg > 1)
                 return {};
             active = arg;
             last_report = now;
             return feedback(ActiveReport);
         case SetProtocol:
-            if (arg > 2)
+            if (cybergear || arg > 2)
                 return {};
             protocol = arg; // takes effect on power cycle
             return identity();
@@ -193,8 +218,9 @@ struct Motor {
     }
 };
 class Node final : public VirtualRobStrideBusNode {
-    std::array<Motor, 2> motors_{Motor(127, RobStrideModel::EL05, {5, 0, 'E', 'L', 5, 0, 0, 127}),
-                                 Motor(1, RobStrideModel::RS00, {0, 0, 'R', 'S', 0, 0, 0, 1})};
+    std::array<Motor, 3> motors_{Motor(127, RobStrideModel::EL05, {5, 0, 'E', 'L', 5, 0, 0, 127}),
+                                 Motor(1, RobStrideModel::RS00, {0, 0, 'R', 'S', 0, 0, 0, 1}),
+                                 Motor(2, RobStrideModel::CyberGear, {0, 0, 'C', 'G', 0, 0, 0, 2})};
     double now_{};
     Motor* find(uint8_t id) {
         auto it = std::ranges::find(motors_, id, &Motor::id);

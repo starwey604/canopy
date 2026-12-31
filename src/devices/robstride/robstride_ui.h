@@ -6,6 +6,7 @@
 
 namespace canopy::ui {
 std::shared_ptr<const IDeviceUiPlugin> make_robstride_ui();
+std::shared_ptr<const IDeviceUiPlugin> make_cybergear_ui();
 DeviceDetailPanelBase* make_robstride_detail_panel(CanopySession&, const DeviceInstanceSnapshot&);
 
 namespace robstride {
@@ -18,8 +19,8 @@ inline std::string uid(std::span<const uint8_t, 8> bytes) {
         std::format_to(std::back_inserter(out), "{:02X}", b);
     return out;
 }
-inline void update_zero(Gtk::Button& button, const RobStrideState& m, bool idle) {
-    bool pp = m.mode == RobStrideControlMode::PositionPP || m.params[5] == 1;
+inline void update_zero(Gtk::Button& button, const RobStrideState& m, bool idle, bool cybergear = false) {
+    bool pp = !cybergear && (m.mode == RobStrideControlMode::PositionPP || m.params[5] == 1);
     button.set_sensitive(idle && m.synced && !m.enabled && !m.faulted && !pp);
     const char* tip = pp ? "PP 模式不支持标零" : "将当前位置设为机械零位";
     if (button.get_tooltip_text() != tip)
