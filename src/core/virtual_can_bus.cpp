@@ -1,4 +1,5 @@
 #include "canopy/virtual_wisp_usb.h"
+#include "canopy/devices/cubemars.h"
 #include "canopy/devices/damiao.h"
 #include "canopy/devices/lingkong.h"
 #include "canopy/devices/robstride.h"
@@ -8,6 +9,7 @@ VirtualCanBus::VirtualCanBus(unsigned hz) {
     add_node(make_virtual_dji_bus_node(hz));
     add_node(make_virtual_lingkong_bus_node());
     add_node(make_virtual_robstride_bus_node());
+    add_node(make_virtual_cubemars_bus_node());
 }
 void VirtualCanBus::add_node(std::unique_ptr<IVirtualBusNode> node) {
     if (!node)
@@ -17,6 +19,12 @@ void VirtualCanBus::add_node(std::unique_ptr<IVirtualBusNode> node) {
 bool VirtualCanBus::inject_robstride_fault(uint8_t id, uint32_t fault, uint32_t warning) {
     for (auto& n : nodes_)
         if (auto* d = dynamic_cast<VirtualRobStrideBusNode*>(n.get()); d && d->inject_fault(id, fault, warning))
+            return true;
+    return false;
+}
+bool VirtualCanBus::inject_cubemars_fault(uint8_t drive_id, uint8_t error_code) {
+    for (auto& n : nodes_)
+        if (auto* d = dynamic_cast<VirtualCubeMarsBusNode*>(n.get()); d && d->inject_fault(drive_id, error_code))
             return true;
     return false;
 }

@@ -99,6 +99,8 @@ add_library(canopy_core STATIC
     src/devices/dji_rm/dji_driver.cpp
     src/devices/lingkong/lingkong_codec.cpp
     src/devices/lingkong/lingkong_driver.cpp
+    src/devices/cubemars/cubemars_codec.cpp
+    src/devices/cubemars/cubemars_driver.cpp
     src/devices/robstride/robstride_codec.cpp
     src/devices/robstride/robstride_driver.cpp
     src/devices/damiao/damiao_driver.cpp
@@ -135,6 +137,7 @@ if(CANOPY_HAS_VIRTUAL_BACKEND)
         src/core/virtual_wisp_usb.cpp
         src/devices/dji_rm/dji_virtual.cpp
         src/devices/lingkong/lingkong_virtual.cpp
+        src/devices/cubemars/cubemars_virtual.cpp
         src/devices/robstride/robstride_virtual.cpp
         src/devices/damiao/damiao_virtual.cpp)
     target_link_libraries(canopy_core PRIVATE canopy_wisp_ctrl_device)
@@ -173,6 +176,8 @@ if(CANOPY_BUILD_GUI)
         src/devices/dji_rm/dji_detail_panel.cpp
         src/devices/lingkong/lingkong_card.cpp
         src/devices/lingkong/lingkong_detail_panel.cpp
+        src/devices/cubemars/cubemars_card.cpp
+        src/devices/cubemars/cubemars_detail_panel.cpp
         src/devices/robstride/robstride_card.cpp
         src/devices/robstride/robstride_detail_panel.cpp
         src/devices/damiao/damiao_card.cpp

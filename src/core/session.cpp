@@ -1,5 +1,6 @@
 #include "canopy/session.h"
 #include "canopy/devices/lingkong.h"
+#include "canopy/devices/cubemars.h"
 #include "canopy/devices/robstride.h"
 #include "canopy/devices/dji_rm.h"
 #include "canopy/gs_usb.h"
@@ -334,10 +335,11 @@ struct CanopySession::Impl {
                 decoded |= d->on_rx_frame(f, row.decoded_summary);
                 // RX can trip protection between deadlines, even on a 50 ms control period.
                 if (armed && !d->enabled() && d->faulted() &&
-                    (d->family_id() == "robstride" || d->family_id() == "cybergear")) {
+                    (d->family_id() == "robstride" || d->family_id() == "cybergear" ||
+                     d->family_id() == "cubemars")) {
                     auto stop = context(true);
                     d->disarm("电机故障已保护", true, stop);
-                    require(stop.flush(), "RobStride protection stop failed");
+                    require(stop.flush(), "Protection stop failed");
                 }
             }
             if (!decoded)
@@ -1372,8 +1374,12 @@ uint64_t CanopySession::bind_device(std::string_view family_id, std::string name
         driver->configure_bus(p.s.config.fd);
         if (!p.s.connected &&
             (family_id == "damiao" || family_id == "lingkong" || family_id == "robstride" ||
-             family_id == "cybergear"))
+             family_id == "cybergear" || family_id == "cubemars"))
             driver->on_disconnect();
+        if (family_id == "cubemars") {
+            auto m = std::static_pointer_cast<const CubeMarsState>(driver->snapshot());
+            require(cubemars_binding_error(p.s.devices, m->binding).empty(), "CubeMars ID conflict");
+        }
         if (family_id == "robstride" || family_id == "cybergear") {
             auto m = std::static_pointer_cast<const RobStrideState>(driver->snapshot());
             require(robstride_binding_error(p.s.devices, m->binding).empty(), "RobStride ID conflict");
@@ -1446,6 +1452,22 @@ bool CanopySession::send_device_command(uint64_t id, std::any cmd) {
                 else
                     continue;
                 require(damiao_binding_error(impl_->s.devices, address, id).empty(), "Damiao ID conflict");
+            }
+        }
+        auto* cm_cmd = std::any_cast<CubeMarsCommand>(&cmd);
+        if (cm_cmd) {
+            auto& driver = *impl_->drivers.at(id);
+            require(driver.family_id() == "cubemars", "Invalid device");
+            if (auto wp = std::get_if<CubeMarsWriteParam>(cm_cmd); wp && wp->addr == 0x00) {
+                auto next = std::static_pointer_cast<const CubeMarsState>(driver.snapshot())->binding;
+                next.drive_id = uint8_t(wp->value);
+                require(cubemars_binding_error(impl_->s.devices, next, id).empty(), "CubeMars ID conflict");
+            }
+            if (!impl_->s.connected && (std::holds_alternative<CubeMarsControlMode>(*cm_cmd) ||
+                                        std::holds_alternative<CubeMarsConfig>(*cm_cmd))) {
+                auto bus = impl_->context();
+                require(driver.apply_command(cmd, bus), "Invalid preview");
+                return;
             }
         }
         auto* rs = std::any_cast<RobStrideCommand>(&cmd);

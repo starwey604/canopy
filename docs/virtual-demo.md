@@ -25,6 +25,7 @@ Windows PowerShell 下将最后一行替换为 `.\build\Canopy.exe`。
 | 翎控 LingKong | 3 台电机（MF #1、MG #2、MS #3） | 节点 `#1`–`#2`（V2.40）、`#3`（V2.36），地址 `0x141`–`0x143` |
 | 灵足 RobStride | EL05 (#127)、RS00 (#1) | 扩展帧电机 ID `127 (0x7F)`、`1 (0x01)` |
 | 小米 CyberGear | CyberGear (#2) | 扩展帧电机 ID `2 (0x02)` |
+| CubeMars | AK40-10 V4 (#104)、AK40-10 V3 (#105) | 扩展帧电机 ID `104 (0x68)`、`105 (0x69)` |
 
 ## 演练步骤
 

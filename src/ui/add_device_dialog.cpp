@@ -20,7 +20,6 @@ std::vector<DeviceBrandMeta> build_brand_catalog(const DeviceUiRegistry& registr
     };
     planned("lingkong", "翎控 LingKong", "LK / MG / MF 系列", "CAN 2.0", "LK");
     planned("odrive", "ODrive", "CANSimple 伺服驱动", "CAN / CAN FD", "OD");
-    planned("cubemars", "CubeMars", "AK 系列准直驱", "CAN 2.0", "CM");
     planned("moteus", "mjbots moteus", "高频无刷伺服", "CAN FD", "MJ");
     planned("vesc", "VESC", "开源 FOC 电调", "CAN 2.0 Ext", "VESC");
     return result;

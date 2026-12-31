@@ -1,4 +1,5 @@
 #include "canopy/ui/device_ui.h"
+#include "cubemars/cubemars_ui.h"
 #include "lingkong/lingkong_ui.h"
 #include "robstride/robstride_ui.h"
 namespace canopy::ui {
@@ -23,6 +24,7 @@ const DeviceUiRegistry& default_device_ui_registry() {
         reg.register_plugin(make_lingkong_ui());
         reg.register_plugin(make_robstride_ui());
         reg.register_plugin(make_cybergear_ui());
+        reg.register_plugin(make_cubemars_ui());
         return reg;
     }();
     return r;

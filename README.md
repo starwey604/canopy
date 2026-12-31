@@ -48,6 +48,7 @@ timing limits.
 | LingKong (LK-Tech) | MS, MF, MHF, MG (V2.36 / V2.40) | Current / voltage, velocity, multi/single-turn position, incremental | [lingkong.md](docs/motors/lingkong.md) |
 | RobStride | EL05, RS00–RS06, RS10P | MIT motion control, current, velocity, position CSP / PP | [robstride.md](docs/motors/robstride.md) |
 | Xiaomi CyberGear | CyberGear micro actuator | MIT motion control, current, velocity, position | [cybergear.md](docs/motors/cybergear.md) |
+| CubeMars | AK / AKE / AKH series (V2 / V3 / V4 CAN FD) | MIT, pos-speed, position, velocity, current, duty, brake | [cubemars.md](docs/motors/cubemars.md) |
 
 Read [docs/safety.md](docs/safety.md) before enabling any physical motor.
 

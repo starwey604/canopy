@@ -37,6 +37,7 @@ Canopy 是一款基于 GTKmm 4 和 C++23 构建的跨平台 CAN / CAN FD 调试�
 | 翎控 LingKong（LK-Tech） | MS、MF、MHF、MG（V2.36 / V2.40） | 电流 / 开环电压、速度、多圈 / 单圈位置、增量 | [lingkong.md](docs/motors/lingkong.md) |
 | 灵足 RobStride | EL05、RS00–RS06、RS10P | 运控 MIT、电流、速度、位置 CSP / PP | [robstride.md](docs/motors/robstride.md) |
 | 小米 CyberGear | CyberGear 微电机 | 运控 MIT、电流、速度、位置 | [cybergear.md](docs/motors/cybergear.md) |
+| CubeMars | AK / AKE / AKH 系列（V2 / V3 / V4 CAN FD） | 运控 MIT、位置速度、位置、速度、电流、占空比、刹车 | [cubemars.md](docs/motors/cubemars.md) |
 
 在实机使能任何电机前，请先阅读 [docs/safety.md](docs/safety.md)。
 
