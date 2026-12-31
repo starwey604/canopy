@@ -58,12 +58,13 @@
    button labels inherit button ink and utility classes override freely. */
 label { color: var(--ink); }
 button label { color: inherit; }
-.canopy-light .canopy-surface, .canopy-light .canopy-toolbar, .canopy-light popover contents,
-.canopy-dark .canopy-surface, .canopy-dark .canopy-toolbar, .canopy-dark popover contents {
+.canopy-light .canopy-surface, .canopy-light .canopy-toolbar, .canopy-light popover contents, .canopy-light popover > arrow,
+.canopy-dark .canopy-surface, .canopy-dark .canopy-toolbar, .canopy-dark popover contents, .canopy-dark popover > arrow {
   background: var(--surface);
   color: var(--ink);
   border-color: var(--line);
 }
+.canopy popover > contents { font-weight: normal; }
 .canopy-mono, .canopy-stats, .canopy-measured, .canopy-target {
   font-family: "Cascadia Mono", "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
   font-variant-numeric: tabular-nums;
@@ -110,6 +111,9 @@ button label { color: inherit; }
 .canopy entry text, .canopy searchentry text, .canopy spinbutton text {
   color: inherit; background: transparent;
 }
+.canopy entry:disabled, .canopy searchentry:disabled, .canopy spinbutton:disabled {
+  color: var(--muted); opacity: 0.65;
+}
 .canopy placeholder { color: var(--muted); }
 .canopy entry.canopy-invalid { border-color: var(--err); }
 .canopy spinbutton button {
@@ -117,13 +121,19 @@ button label { color: inherit; }
 }
 .canopy checkbutton { color: var(--ink); }
 .canopy checkbutton check { border-radius: 4px; }
-.canopy check:checked, .canopy switch:checked, .canopy progressbar progress {
+.canopy switch { background: var(--line); border: 1px solid var(--line); color: var(--muted); }
+.canopy switch slider { background: #FFFFFF; border: 1px solid var(--line); }
+.canopy switch:checked slider { background: #FFFFFF; border-color: transparent; }
+.canopy check:checked, .canopy radio:checked, .canopy switch:checked, .canopy progressbar progress {
   color: var(--on-accent); background: var(--accent); border-color: var(--accent);
 }
+.canopy progressbar trough { background: var(--line); min-height: 6px; }
+.canopy progressbar progress { min-height: 6px; }
 .canopy popover listview {
   background: var(--surface); color: var(--ink);
 }
 .canopy popover row:hover, .canopy popover modelbutton:hover { background: var(--hover); color: var(--ink); }
+.canopy popover listview row:selected, .canopy popover listview row:selected:hover { background: var(--tint); color: var(--ink); }
 headerbar.canopy-bar {
   min-height: 52px; padding: 0 10px;
   box-shadow: none; border-bottom: 1px solid var(--line);
@@ -165,8 +175,6 @@ headerbar.canopy-bar {
   box-shadow: -5px 0 14px rgba(0,0,0,.09);
 }
 .canopy-drawer button { padding: 2px 7px; }
-.canopy-drawer progressbar trough { background: var(--line); min-height: 6px; }
-.canopy-drawer progressbar progress { min-height: 6px; }
 .canopy-card { border-radius: 6px; border: 1px solid var(--line); padding: 12px 15px; }
 .canopy-card button { padding: 2px 8px; }
 .canopy-metrics { background: var(--paper); border-radius: 5px; padding: 10px; }
@@ -233,7 +241,9 @@ scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
 .canopy scrollbar.vertical slider { min-width: 5px; min-height: 24px; }
 .canopy spinbutton button image, .canopy searchentry image, .canopy dropdown arrow { color: var(--muted); }
 .canopy spinbutton:not(.vertical) button { color: var(--ink); }
-.canopy checkbutton check:not(:checked) {
+.canopy checkbutton check:not(:checked),
+.canopy popover.menu check:not(:checked),
+.canopy popover.menu radio:not(:checked) {
   border: 1px solid var(--muted); background: var(--field); box-shadow: none;
 }
 .canopy checkbutton:disabled { opacity: .58; }
@@ -433,8 +443,8 @@ headerbar.canopy-bar .canopy-detail-actions button { min-width: 58px; }
   background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 650;
 }
 .canopy-bar button.canopy-adapter.canopy-connect-cta:hover { background: var(--accent-hover); }
-.canopy-bar button.canopy-adapter.canopy-connect-cta label,
-.canopy-bar button.canopy-adapter.canopy-connect-cta image { color: var(--on-accent); }
+.canopy-bar button.canopy-adapter.canopy-connect-cta > box > label,
+.canopy-bar button.canopy-adapter.canopy-connect-cta > box > image { color: var(--on-accent); }
 .canopy-bar menubutton > button, .canopy-bar button.canopy-estop { min-height: 28px; }
 .canopy-bar menubutton > button { padding: 3px 7px; border-color: transparent; background: transparent; }
 .canopy-bar menubutton > button:hover, .canopy-bar menubutton > button:checked { background: var(--hover); }
@@ -445,6 +455,8 @@ headerbar.canopy-bar .canopy-detail-actions button { min-width: 58px; }
 .canopy-footer button.canopy-footer-health:hover { background: var(--hover); }
 .canopy popover.menu contents { padding: 6px; }
 .canopy popover.menu modelbutton { border-radius: 5px; padding: 5px 10px; min-height: 26px; }
+.canopy popover.menu modelbutton:disabled,
+.canopy popover.menu modelbutton:disabled label { color: var(--muted); opacity: 0.6; }
 .canopy popover.menu label.title { color: var(--muted); font-size: 12px; font-weight: 600; padding: 4px 10px 2px 10px; }
 .canopy popover.menu separator { background: var(--line); margin: 4px 0; }
 

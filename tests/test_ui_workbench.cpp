@@ -120,6 +120,39 @@ int main() try {
     // Offline onboarding lists the detected adapters with one-click connect.
     CHECK(widget<Gtk::Box>(bus, "bus-onboarding").get_mapped());
     screenshot(window, "bus_offline_light.png");
+
+    // Dark-mode offline popover keeps light ink (no CTA leak) and avoids nested autohide grabs.
+    CHECK(!adapter.get_autohide());
+    theme(window, true);
+    click(connect_button);
+    popup_ready(adapter);
+    auto* heading = find<Gtk::Label>(adapter, [](auto& l) { return l.get_text() == "连接适配器"; });
+    CHECK(heading);
+    GdkRGBA ink{};
+    gtk_widget_get_color(GTK_WIDGET(heading->gobj()), &ink);
+    CHECK(ink.red > 0.7f && ink.green > 0.7f && ink.blue > 0.7f);
+    {
+        auto press_window = [&](Gtk::Widget& target) {
+            graphene_rect_t rect{};
+            CHECK(gtk_widget_compute_bounds(target.gobj(), GTK_WIDGET(window.gobj()), &rect));
+            auto* list = gtk_widget_observe_controllers(GTK_WIDGET(window.gobj()));
+            for (unsigned i = 0; i < g_list_model_get_n_items(list); ++i) {
+                auto* c = g_list_model_get_item(list, i);
+                if (GTK_IS_GESTURE_CLICK(c) && gtk_gesture_single_get_button(GTK_GESTURE_SINGLE(c)) == 0)
+                    g_signal_emit_by_name(c, "pressed", 1, rect.origin.x + rect.size.width / 2.,
+                                          rect.origin.y + rect.size.height / 2.);
+                g_object_unref(c);
+            }
+            g_object_unref(list);
+        };
+        press_window(connect_button);
+        settle(30ms);
+        CHECK(adapter.get_visible());
+        press_window(modes);
+        popup_closed(adapter);
+        CHECK(!connect_button.get_active());
+    }
+    theme(window, false);
     press(bus, "quick-connect-0");
     wait([&] { return snap().connected && stop.is_sensitive(); });
     CHECK(AppSettings().last_connection() && AppSettings().last_connection()->adapter_id == snap().adapter.id);

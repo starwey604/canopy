@@ -7,6 +7,8 @@
 #include "widgets.h"
 #include <giomm/menu.h>
 #include <glibmm/main.h>
+#include <gtkmm/eventcontrollerkey.h>
+#include <gtkmm/gestureclick.h>
 #include <gtkmm/grid.h>
 #include <gtkmm/headerbar.h>
 #include <gtkmm/icontheme.h>
@@ -170,6 +172,28 @@ void MainWindow::build_header() {
             popover_.popdown();
     });
     popover_.signal_closed().connect([this] { adapter_.set_active(false); });
+    auto dismiss = Gtk::GestureClick::create();
+    dismiss->set_button(0);
+    dismiss->set_propagation_phase(Gtk::PropagationPhase::CAPTURE);
+    dismiss->signal_pressed().connect([this](int, double x, double y) {
+        if (!popover_.get_visible())
+            return;
+        if (auto* hit = pick(x, y);
+            hit && (hit == &adapter_ || hit->is_ancestor(adapter_) || hit == &popover_ || hit->is_ancestor(popover_)))
+            return;
+        popover_.popdown();
+    });
+    add_controller(dismiss);
+    auto escape = Gtk::EventControllerKey::create();
+    escape->signal_key_pressed().connect(
+        [this](guint key, guint, Gdk::ModifierType) {
+            if (key != GDK_KEY_Escape || !popover_.get_visible())
+                return false;
+            popover_.popdown();
+            return true;
+        },
+        false);
+    add_controller(escape);
 
     modes_.set_stack(pages_);
     modes_.set_valign(Gtk::Align::CENTER);
@@ -301,6 +325,8 @@ void MainWindow::install_shortcuts() {
 }
 
 void MainWindow::show_page(const char* name) {
+    if (popover_.get_visible())
+        popover_.popdown();
     pages_.set_visible_child(name);
 }
 

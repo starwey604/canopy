@@ -1,5 +1,6 @@
 #include "canopy/ui/adapter_popover.h"
 #include "widgets.h"
+#include <gtkmm/eventcontrollerkey.h>
 #include <gtkmm/stringlist.h>
 
 namespace canopy::ui {
@@ -72,6 +73,19 @@ AdapterPopover::AdapterPopover(CanopySession& session, AppSettings& settings)
     connect_.add_css_class("canopy-primary");
     connect_.set_name("adapter-connect");
     set_child(panel);
+    // Avoid nested autohide grabs with inner Gtk::DropDown popovers on Win32;
+    // MainWindow dismisses outside clicks and Escape closes here.
+    set_autohide(false);
+    auto keys = Gtk::EventControllerKey::create();
+    keys->signal_key_pressed().connect(
+        [this](guint key, guint, Gdk::ModifierType) {
+            if (key != GDK_KEY_Escape)
+                return false;
+            popdown();
+            return true;
+        },
+        false);
+    add_controller(keys);
     CanBitrateConfig initial{.fd = true};
     if (auto& last = settings_.last_connection())
         initial = last->config;
@@ -126,6 +140,7 @@ bool AdapterPopover::connect_to(const std::string& id) {
 void AdapterPopover::open() {
     enumerate();
     popup();
+    child_focus(Gtk::DirectionType::TAB_FORWARD);
 }
 void AdapterPopover::enumerate() {
     auto s = session_.snapshot();
