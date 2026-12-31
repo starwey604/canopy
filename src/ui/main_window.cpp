@@ -38,6 +38,7 @@ MainWindow::MainWindow(std::shared_ptr<CanopySession> session)
     auto icons = Gtk::IconTheme::get_for_display(get_display());
     if (!icons->has_icon("canopy-bus-symbolic"))
         icons->add_resource_path("/org/wispcan/canopy/icons");
+    Gtk::Window::set_default_icon_name("org.wispcan.canopy");
     css_->load_from_resource("/org/wispcan/canopy/style.css");
     Gtk::StyleProvider::add_provider_for_display(get_display(), css_,
                                                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -362,8 +363,9 @@ void MainWindow::show_about() {
     auto& page = box(14, Gtk::Orientation::VERTICAL);
     page.set_name("about-page");
     auto& hero = box(14);
-    auto& logo = icon("bus", 44);
-    logo.add_css_class("canopy-target");
+    auto& logo = *Gtk::make_managed<Gtk::Image>();
+    logo.set_from_icon_name("org.wispcan.canopy");
+    logo.set_pixel_size(56);
     hero.append(logo);
     auto& title = box(2, Gtk::Orientation::VERTICAL);
     title.append(label("Canopy", "canopy-display"));

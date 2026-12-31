@@ -25,6 +25,7 @@ int main() try {
     window.present();
 
     auto theme = Gtk::IconTheme::get_for_display(window.get_display());
+    CHECK(theme->has_icon("org.wispcan.canopy"));
     for (auto name : {"adapter", "bus", "motor", "diag", "disclosure", "estop", "menu", "pause", "play", "trash",
                       "sidebar", "edit", "add", "star", "close", "refresh", "info", "copy", "history"})
         CHECK(theme->has_icon(std::string("canopy-") + name + "-symbolic"));

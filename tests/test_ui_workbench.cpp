@@ -374,6 +374,7 @@ int main() try {
     // Menu dialogs open in the in-window modal host.
     CHECK(window.activate_action("win.about"));
     wait([&] { return form.is_open() && contains(form, "第三方组件"); });
+    screenshot(window, "about_light.png");
     form.dismiss();
     wait([&] { return !form.is_open(); });
     CHECK(window.activate_action("win.shortcuts"));
