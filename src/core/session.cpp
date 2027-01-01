@@ -96,9 +96,9 @@ struct CanopySession::Impl {
     std::mutex owner, publication, rx_mutex, trace_mutex, join_mutex;
     std::thread::id worker_id;
     std::condition_variable wake;
-    std::atomic_bool shutdown{}, cancel_upload{}, emergency{}, lost{};
+    std::atomic_bool shutdown{}, cancel_upload{}, emergency{}, lost{}, reader_stop{}, diag_stop{};
     std::atomic_uint64_t drops{}, safety_epoch{};
-    std::jthread reader;
+    std::thread reader;
     std::vector<CanFrame> incoming, batch, history;
     std::deque<std::packaged_task<bool()>> commands;
     size_t capacity;
@@ -132,13 +132,13 @@ struct CanopySession::Impl {
         std::exception_ptr error;
     };
     std::mutex diag_ctrl_mu;
-    std::condition_variable_any diag_cv;
+    std::condition_variable diag_cv;
     bool diag_allowed{}, diag_in_flight{};
     unsigned diag_pause_depth{}; // owner thread only
     link_diag_t diag_baseline{};
     uint8_t last_sampled_mask{}; // stop_all clears the live mask before the final slot counts arrive
     std::optional<DiagnosticSample> pending_diag;
-    std::jthread diag_worker, worker;
+    std::thread diag_worker, worker;
 
     Impl(std::shared_ptr<IUsbTransport> u, [[maybe_unused]] std::shared_ptr<VirtualWispUsbDevice> demo,
          std::shared_ptr<ISocketCanBackend> sock, size_t cap, std::shared_ptr<ISlcanBackend> serial,
@@ -162,9 +162,28 @@ struct CanopySession::Impl {
 #endif
 #endif
         publish();
-        diag_worker = std::jthread([this](std::stop_token stop) { poll_diagnostics(stop); });
-        worker = std::jthread([this] { run(); });
+        diag_worker = std::thread([this] { poll_diagnostics(); });
+        worker = std::thread([this] { run(); });
         worker_id = worker.get_id();
+    }
+    ~Impl() {
+        if (worker.joinable()) {
+            shutdown = true;
+            wake.notify_all();
+            worker.join();
+        }
+        if (diag_worker.joinable()) {
+            {
+                std::lock_guard lock(diag_ctrl_mu);
+                diag_stop = true;
+            }
+            diag_cv.notify_all();
+            diag_worker.join();
+        }
+        if (reader.joinable()) {
+            reader_stop = true;
+            reader.join();
+        }
     }
     std::vector<AdapterDescriptor> enumerate() const {
         std::vector<AdapterDescriptor> list;
@@ -389,11 +408,12 @@ struct CanopySession::Impl {
     }
     void start_reader() {
         lost = false;
-        reader = std::jthread([this](std::stop_token stop) {
+        reader_stop = false;
+        reader = std::thread([this] {
             if (native) {
                 uint64_t overflows = 0;
                 try {
-                    while (!stop.stop_requested()) {
+                    while (!reader_stop.load(std::memory_order_relaxed)) {
                         auto batch = native->receive_batch(63, 20000);
                         auto total = native->stats().rx_overflows;
                         drops += total - overflows;
@@ -412,12 +432,12 @@ struct CanopySession::Impl {
                 }
                 return;
             }
-            while (!stop.stop_requested()) {
+            while (!reader_stop.load(std::memory_order_relaxed)) {
                 CanFrame f;
                 int rc = gs         ? gs->receive(f, 50)
                          : slcan_open ? slcan->receive(f, 50)
                                       : socket->receive(f, 50);
-                if (stop.stop_requested())
+                if (reader_stop.load(std::memory_order_relaxed))
                     break;
                 if (rc == Timeout || !rc)
                     continue;
@@ -441,7 +461,7 @@ struct CanopySession::Impl {
     }
     void stop_reader() {
         if (reader.joinable()) {
-            reader.request_stop();
+            reader_stop = true;
             if (gs)
                 gs->cancel_io();
             else if (socket_open) {
@@ -809,12 +829,14 @@ struct CanopySession::Impl {
             p.diag_cv.notify_all();
         }
     };
-    void poll_diagnostics(std::stop_token stop) {
+    void poll_diagnostics() {
         std::unique_lock lock(diag_ctrl_mu);
         auto due_at = Clock::now() + 500ms;
-        while (!stop.stop_requested() && diag_cv.wait(lock, stop, [&] { return diag_allowed && !pending_diag; })) {
-            if (diag_cv.wait_until(lock, stop, due_at, [&] { return !diag_allowed; }) ||
-                stop.stop_requested())
+        while (!diag_stop) {
+            diag_cv.wait(lock, [&] { return diag_stop || (diag_allowed && !pending_diag); });
+            if (diag_stop)
+                break;
+            if (diag_cv.wait_until(lock, due_at, [&] { return diag_stop || !diag_allowed; }) || diag_stop)
                 continue;
             diag_in_flight = true;
             auto baseline = diag_baseline;
@@ -1232,8 +1254,13 @@ struct CanopySession::Impl {
                 wake.wait_until(lock, next);
         }
         disconnect();
-        diag_worker.request_stop();
-        diag_worker.join();
+        {
+            std::lock_guard diag_lock(diag_ctrl_mu);
+            diag_stop = true;
+        }
+        diag_cv.notify_all();
+        if (diag_worker.joinable())
+            diag_worker.join();
         for (auto& task : commands)
             task(); // release pending synchronous callers
         commands.clear();

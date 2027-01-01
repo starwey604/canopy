@@ -4,7 +4,7 @@ inputs:
   wispcan_sdk_ref:
     description: wispcan-sdk git ref
     required: false
-    default: f5baddb4b69059dca3f545879cecb736582653d9
+    default: 4607590ee543680b754b56d83fe18416072ccd1a
   astrial_ref:
     description: astrial git ref
     required: false

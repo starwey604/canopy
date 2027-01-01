@@ -95,7 +95,7 @@ inline void dot(Gtk::Widget& w, const std::string& state) {
 }
 inline void set_icon(Gtk::Button& b, const char* name) {
     auto full = std::string("canopy-") + name + "-symbolic";
-    if (b.get_icon_name() != full)
+    if (b.get_icon_name().raw() != full)
         b.set_icon_name(full);
 }
 template <class T = Gtk::Button>

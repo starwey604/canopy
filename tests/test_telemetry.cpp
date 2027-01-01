@@ -60,7 +60,7 @@ void concurrent() {
     TelemetryStream stream(channels);
     std::vector<TelemetrySample> out(1001);
     std::atomic<bool> done{}, started{};
-    std::jthread writer([&] {
+    std::thread writer([&] {
         stream.push(sample(0));
         started.wait(false);
         for (size_t i = 1; i < 200000; ++i)
@@ -81,6 +81,7 @@ void concurrent() {
             CHECK(s.valid_mask == expected.valid_mask && s.values == expected.values);
         }
     } while (!done);
+    writer.join();
     CHECK(stream.latest(out[0]) && out[0].timestamp_us == 199999000);
 }
 

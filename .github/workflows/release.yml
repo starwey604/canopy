@@ -76,7 +76,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-deps
         with:
-          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || 'f5baddb4b69059dca3f545879cecb736582653d9' }}
+          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || '4607590ee543680b754b56d83fe18416072ccd1a' }}
 
       - name: Install build and packaging dependencies
         run: |
@@ -126,7 +126,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-deps
         with:
-          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || 'f5baddb4b69059dca3f545879cecb736582653d9' }}
+          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || '4607590ee543680b754b56d83fe18416072ccd1a' }}
 
       - name: Install Homebrew dependencies
         run: brew install cmake ninja pkg-config gtkmm4 libusb nlohmann-json
@@ -168,12 +168,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-deps
         with:
-          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || 'f5baddb4b69059dca3f545879cecb736582653d9' }}
+          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || '4607590ee543680b754b56d83fe18416072ccd1a' }}
 
       - name: Setup MSVC x64 toolchain
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+
+      - name: Setup Python 3.12 for vcpkg ports
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Restore vcpkg binary cache
         id: vcpkg-cache
