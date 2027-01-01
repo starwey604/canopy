@@ -1,0 +1,167 @@
+name: CI
+
+# Manual dispatch for initial verification. Uncomment push/pull_request once validated.
+on:
+  # push:
+  #   branches: [main]
+  # pull_request:
+  workflow_dispatch:
+    inputs:
+      wispcan_sdk_ref:
+        description: Optional wispcan-sdk ref override
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (Ubuntu 24.04, gtkmm 4.10)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-deps
+        with:
+          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || 'f5baddb4b69059dca3f545879cecb736582653d9' }}
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libusb-1.0-0-dev nlohmann-json3-dev \
+            libgtkmm-4.0-dev libgtk-4-dev libglib2.0-dev-bin \
+            xvfb dbus-x11
+          pkg-config --modversion gtkmm-4.0 gtk4
+
+      - name: Configure and build GUI + tests
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCANOPY_WISPCAN_SDK_DIR="$CANOPY_WISPCAN_SDK_DIR" \
+            -DCANOPY_ASTRIAL_DIR="$CANOPY_ASTRIAL_DIR" \
+            -DCANOPY_WIRELINK_DIR="$CANOPY_WIRELINK_DIR" \
+            -DWIRELINK_WLC_EXECUTABLE="$WIRELINK_WLC_EXECUTABLE"
+          cmake --build build --parallel
+
+      - name: Run full test suite (headless Xvfb)
+        env:
+          GSK_RENDERER: cairo
+        run: xvfb-run -a ctest --test-dir build --output-on-failure
+
+      - name: Build and test headless core
+        run: |
+          cmake -S . -B build-headless -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCANOPY_BUILD_GUI=OFF \
+            -DCANOPY_WISPCAN_SDK_DIR="$CANOPY_WISPCAN_SDK_DIR" \
+            -DCANOPY_ASTRIAL_DIR="$CANOPY_ASTRIAL_DIR" \
+            -DCANOPY_WIRELINK_DIR="$CANOPY_WIRELINK_DIR" \
+            -DWIRELINK_WLC_EXECUTABLE="$WIRELINK_WLC_EXECUTABLE"
+          cmake --build build-headless --parallel
+          ctest --test-dir build-headless --output-on-failure
+
+  macos:
+    name: macOS (arm64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-deps
+        with:
+          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || 'f5baddb4b69059dca3f545879cecb736582653d9' }}
+
+      - name: Install Homebrew dependencies
+        run: |
+          brew install cmake ninja pkg-config gtkmm4 libusb nlohmann-json
+          pkg-config --modversion gtkmm-4.0 gtk4
+
+      - name: Configure and build Canopy.app + tests
+        env:
+          PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig:/opt/homebrew/share/pkgconfig
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCANOPY_WISPCAN_SDK_DIR="$CANOPY_WISPCAN_SDK_DIR" \
+            -DCANOPY_ASTRIAL_DIR="$CANOPY_ASTRIAL_DIR" \
+            -DCANOPY_WIRELINK_DIR="$CANOPY_WIRELINK_DIR" \
+            -DWIRELINK_WLC_EXECUTABLE="$WIRELINK_WLC_EXECUTABLE"
+          cmake --build build --parallel
+
+      - name: Run full test suite
+        run: ctest --test-dir build --output-on-failure -j 4
+
+  windows:
+    name: Windows (x64, MSVC + vcpkg)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-deps
+        with:
+          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || 'f5baddb4b69059dca3f545879cecb736582653d9' }}
+
+      - name: Setup MSVC x64 toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\vcpkg-bincache
+          key: vcpkg-x64-windows-canopy-${{ hashFiles('vcpkg/**') }}
+          restore-keys: vcpkg-x64-windows-canopy-
+
+      - name: Install vcpkg dependencies
+        shell: pwsh
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}\vcpkg-bincache,readwrite
+        run: |
+          New-Item -ItemType Directory -Force -Path "${{ runner.temp }}\vcpkg-bincache" | Out-Null
+          $baseline = (Get-Content -Raw vcpkg\vcpkg.json | ConvertFrom-Json).'builtin-baseline'
+          git -C "$env:VCPKG_INSTALLATION_ROOT" fetch --depth=1 origin $baseline
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install `
+            --x-manifest-root="${{ github.workspace }}\vcpkg" `
+            --x-install-root="${{ github.workspace }}\build\vcpkg_installed" `
+            --triplet=x64-windows-canopy `
+            --overlay-triplets="${{ github.workspace }}\vcpkg\triplets" `
+            --overlay-ports="${{ github.workspace }}\vcpkg\overlays"
+
+      - name: Save vcpkg binary cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\vcpkg-bincache
+          key: vcpkg-x64-windows-canopy-${{ hashFiles('vcpkg/**') }}
+
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+          $ws = $env:GITHUB_WORKSPACE -replace '\\', '/'
+          $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT -replace '\\', '/'
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$vcpkgRoot/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_MANIFEST_MODE=OFF `
+            -DVCPKG_INSTALLED_DIR="$ws/build/vcpkg_installed" `
+            -DVCPKG_OVERLAY_TRIPLETS="$ws/vcpkg/triplets" `
+            -DVCPKG_OVERLAY_PORTS="$ws/vcpkg/overlays" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-canopy `
+            -DX_VCPKG_APPLOCAL_DEPS_INSTALL=ON `
+            -DCANOPY_WISPCAN_SDK_DIR="$env:CANOPY_WISPCAN_SDK_DIR" `
+            -DCANOPY_ASTRIAL_DIR="$env:CANOPY_ASTRIAL_DIR" `
+            -DCANOPY_WIRELINK_DIR="$env:CANOPY_WIRELINK_DIR" `
+            -DWIRELINK_WLC_EXECUTABLE="$env:WIRELINK_WLC_EXECUTABLE"
+          cmake --build build --target canopy_core canopy_ui -j 2
+          cmake --build build -j 1
+
+      - name: Run full test suite
+        shell: pwsh
+        env:
+          GSK_RENDERER: cairo
+        run: ctest --test-dir build --output-on-failure

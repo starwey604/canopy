@@ -10,7 +10,7 @@ build and the CMake options.
 | CMake, Ninja | CMake 3.25+ | all builds |
 | C11 and C++23 compilers | GCC, Clang or MSVC 2022 with C11 atomics | all builds |
 | libusb-1.0, nlohmann_json, threads | — | core |
-| gtkmm-4.0, pkg-config, `glib-compile-resources` | gtkmm 4.16+ | GUI only |
+| gtkmm-4.0, GTK 4, pkg-config, `glib-compile-resources` | gtkmm 4.10+, GTK 4.14+ | GUI only |
 | [wispcan-sdk](https://github.com/starwey604/wispcan-sdk) | 0.1 | WispNative backend |
 | [Astrial](https://github.com/starwey604/astrial) | 0.2.0, `usb` and `serial` components | physical USB and serial |
 | [Wirelink](https://github.com/starwey604/wirelink) and [WLC](https://github.com/starwey604/wlc) | 1.0.0 | Wisp extension protocol |

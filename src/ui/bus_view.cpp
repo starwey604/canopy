@@ -7,6 +7,7 @@
 #include <giomm/liststore.h>
 #include <giomm/simpleactiongroup.h>
 #include <glibmm/datetime.h>
+#include <gtk/gtk.h>
 #include <gtkmm/adjustment.h>
 #include <gtkmm/columnviewcolumn.h>
 #include <gtkmm/filefilter.h>
@@ -15,6 +16,7 @@
 #include <gtkmm/overlay.h>
 #include <gtkmm/root.h>
 #include <gtkmm/signallistitemfactory.h>
+#include <gtkmm/version.h>
 #include <gtkmm/window.h>
 #include <chrono>
 #include <fstream>
@@ -511,8 +513,13 @@ void BusView::trace(const SessionSnapshot& s) {
     }
     if (!added.empty()) {
         model_->splice(model_->get_n_items(), 0, added);
-        if (follow && table_.get_mapped())
+        if (follow && table_.get_mapped()) {
+#if GTKMM_CHECK_VERSION(4, 12, 0)
             table_.scroll_to(model_->get_n_items() - 1);
+#elif GTK_CHECK_VERSION(4, 12, 0)
+            gtk_column_view_scroll_to(table_.gobj(), model_->get_n_items() - 1, nullptr, GTK_LIST_SCROLL_NONE, nullptr);
+#endif
+        }
     }
 }
 void BusView::set_adapters(const std::vector<AdapterDescriptor>& list, const std::optional<ConnectionPreset>& last) {

@@ -252,6 +252,14 @@ if(CANOPY_BUILD_GUI)
             install(TARGETS wispcan RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
         endif()
         install(TARGETS Canopy RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+        if(UNIX AND NOT APPLE)
+            install(FILES packaging/linux/org.wispcan.canopy.desktop
+                DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+            install(FILES assets/icons/org.wispcan.canopy.svg
+                DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps")
+            install(FILES packaging/linux/60-canopy.rules
+                DESTINATION "${CMAKE_INSTALL_DATADIR}/canopy")
+        endif()
     endif()
 endif()
 

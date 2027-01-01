@@ -3,6 +3,45 @@
 
 #include <gtkmm/application.h>
 
+#ifdef __APPLE__
+#include <filesystem>
+#include <mach-o/dyld.h>
+#include <vector>
+
+namespace {
+void configure_macos_bundle_paths() {
+    uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    if (size == 0)
+        return;
+    std::vector<char> buf(size);
+    if (_NSGetExecutablePath(buf.data(), &size) != 0)
+        return;
+    std::error_code ec;
+    auto exe = std::filesystem::weakly_canonical(buf.data(), ec);
+    if (ec)
+        return;
+    auto resources = exe.parent_path().parent_path() / "Resources";
+    auto schemas = resources / "share" / "glib-2.0" / "schemas";
+    if (Glib::getenv("GSETTINGS_SCHEMA_DIR").empty() && std::filesystem::exists(schemas / "gschemas.compiled", ec))
+        Glib::setenv("GSETTINGS_SCHEMA_DIR", schemas.string(), true);
+    auto share = resources / "share";
+    if (std::filesystem::is_directory(share, ec)) {
+        auto current = Glib::getenv("XDG_DATA_DIRS");
+        auto value = current.empty() ? share.string() + ":/usr/local/share:/usr/share"
+                                     : share.string() + ":" + current;
+        Glib::setenv("XDG_DATA_DIRS", value, true);
+    }
+    auto loaders = resources / "lib" / "gdk-pixbuf-2.0" / "loaders.cache";
+    if (Glib::getenv("GDK_PIXBUF_MODULE_FILE").empty() && std::filesystem::exists(loaders, ec))
+        Glib::setenv("GDK_PIXBUF_MODULE_FILE", loaders.string(), true);
+    auto gio_modules = resources / "lib" / "gio" / "modules";
+    if (Glib::getenv("GIO_MODULE_DIR").empty() && std::filesystem::is_directory(gio_modules, ec))
+        Glib::setenv("GIO_MODULE_DIR", gio_modules.string(), true);
+}
+} // namespace
+#endif
+
 #ifdef _WIN32
 #include <windows.h>
 
@@ -33,6 +72,9 @@ void configure_win32_renderer() {
 #endif
 
 int main(int argc, char** argv) {
+#ifdef __APPLE__
+    configure_macos_bundle_paths();
+#endif
 #ifdef _WIN32
     configure_win32_renderer();
 #endif

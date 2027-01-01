@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Canopy
+GenericName=CAN & CAN FD Workbench
+Comment=Cross-platform CAN & CAN FD bus monitor and motor workbench
+Exec=Canopy
+Icon=org.wispcan.canopy
+Terminal=false
+Categories=Development;Engineering;Electronics;Utility;
+StartupWMClass=org.wispcan.canopy

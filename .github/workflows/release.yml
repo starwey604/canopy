@@ -1,0 +1,283 @@
+name: Release
+
+# Manual dispatch for initial verification. Uncomment push.tags once validated.
+on:
+  # push:
+  #   tags:
+  #     - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version string (defaults to CMake PROJECT_VERSION, e.g. 0.1.0)
+        required: false
+        default: ""
+        type: string
+      publish_release:
+        description: Publish artifacts to GitHub Releases (leave false for dry-run artifact test)
+        required: false
+        default: false
+        type: boolean
+      enable_virtual_adapters:
+        description: Bundle virtual demo adapters in release binaries
+        required: false
+        default: false
+        type: boolean
+      wispcan_sdk_ref:
+        description: Optional wispcan-sdk ref override
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Resolve release metadata
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            PUBLISH="true"
+          else
+            VERSION="${{ inputs.version }}"
+            if [[ -z "$VERSION" ]]; then
+              VERSION="$(sed -nE 's/^project\(Canopy VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt | head -n1)"
+            fi
+            VERSION="${VERSION#v}"
+            TAG="v${VERSION}"
+            PUBLISH="${{ inputs.publish_release }}"
+          fi
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=${VERSION} tag=${TAG} prerelease=${PRERELEASE} publish=${PUBLISH}"
+
+  package-linux:
+    name: Package Linux (.deb & .tar.xz)
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-deps
+        with:
+          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || 'f5baddb4b69059dca3f545879cecb736582653d9' }}
+
+      - name: Install build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config dpkg-dev \
+            libusb-1.0-0-dev nlohmann-json3-dev \
+            libgtkmm-4.0-dev libgtk-4-dev libglib2.0-dev-bin \
+            xvfb dbus-x11
+
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCANOPY_ENABLE_VIRTUAL_ADAPTERS=${{ inputs.enable_virtual_adapters && 'ON' || 'OFF' }} \
+            -DCANOPY_WISPCAN_SDK_DIR="$CANOPY_WISPCAN_SDK_DIR" \
+            -DCANOPY_ASTRIAL_DIR="$CANOPY_ASTRIAL_DIR" \
+            -DCANOPY_WIRELINK_DIR="$CANOPY_WIRELINK_DIR" \
+            -DWIRELINK_WLC_EXECUTABLE="$WIRELINK_WLC_EXECUTABLE"
+          cmake --build build --parallel
+
+      - name: Run tests
+        env:
+          GSK_RENDERER: cairo
+        run: xvfb-run -a ctest --test-dir build --output-on-failure
+
+      - name: Build .deb and .tar.xz packages
+        run: |
+          bash packaging/linux/package_linux.sh \
+            --build-dir build \
+            --source-dir . \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --output-dir dist
+          dpkg-deb --info dist/canopy-${{ needs.prepare.outputs.version }}-linux-x86_64.deb
+          dpkg-deb --contents dist/canopy-${{ needs.prepare.outputs.version }}-linux-x86_64.deb
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-x86_64
+          path: dist/*
+
+  package-macos:
+    name: Package macOS (.dmg)
+    needs: prepare
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-deps
+        with:
+          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || 'f5baddb4b69059dca3f545879cecb736582653d9' }}
+
+      - name: Install Homebrew dependencies
+        run: brew install cmake ninja pkg-config gtkmm4 libusb nlohmann-json
+
+      - name: Configure and build
+        env:
+          PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig:/opt/homebrew/share/pkgconfig
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCANOPY_ENABLE_VIRTUAL_ADAPTERS=${{ inputs.enable_virtual_adapters && 'ON' || 'OFF' }} \
+            -DCANOPY_WISPCAN_SDK_DIR="$CANOPY_WISPCAN_SDK_DIR" \
+            -DCANOPY_ASTRIAL_DIR="$CANOPY_ASTRIAL_DIR" \
+            -DCANOPY_WIRELINK_DIR="$CANOPY_WIRELINK_DIR" \
+            -DWIRELINK_WLC_EXECUTABLE="$WIRELINK_WLC_EXECUTABLE"
+          cmake --build build --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure -j 4
+
+      - name: Build standalone .dmg
+        run: |
+          bash packaging/macos/package_dmg.sh \
+            --app build/Canopy.app \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --output-dir dist
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos-arm64
+          path: dist/*
+
+  package-windows:
+    name: Package Windows (Setup .exe & Portable .zip)
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-deps
+        with:
+          wispcan_sdk_ref: ${{ inputs.wispcan_sdk_ref || 'f5baddb4b69059dca3f545879cecb736582653d9' }}
+
+      - name: Setup MSVC x64 toolchain
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\vcpkg-bincache
+          key: vcpkg-x64-windows-canopy-${{ hashFiles('vcpkg/**') }}
+          restore-keys: vcpkg-x64-windows-canopy-
+
+      - name: Install vcpkg dependencies
+        shell: pwsh
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}\vcpkg-bincache,readwrite
+        run: |
+          New-Item -ItemType Directory -Force -Path "${{ runner.temp }}\vcpkg-bincache" | Out-Null
+          $baseline = (Get-Content -Raw vcpkg\vcpkg.json | ConvertFrom-Json).'builtin-baseline'
+          git -C "$env:VCPKG_INSTALLATION_ROOT" fetch --depth=1 origin $baseline
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install `
+            --x-manifest-root="${{ github.workspace }}\vcpkg" `
+            --x-install-root="${{ github.workspace }}\build\vcpkg_installed" `
+            --triplet=x64-windows-canopy `
+            --overlay-triplets="${{ github.workspace }}\vcpkg\triplets" `
+            --overlay-ports="${{ github.workspace }}\vcpkg\overlays"
+
+      - name: Save vcpkg binary cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\vcpkg-bincache
+          key: vcpkg-x64-windows-canopy-${{ hashFiles('vcpkg/**') }}
+
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+          $ws = $env:GITHUB_WORKSPACE -replace '\\', '/'
+          $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT -replace '\\', '/'
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$vcpkgRoot/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_MANIFEST_MODE=OFF `
+            -DVCPKG_INSTALLED_DIR="$ws/build/vcpkg_installed" `
+            -DVCPKG_OVERLAY_TRIPLETS="$ws/vcpkg/triplets" `
+            -DVCPKG_OVERLAY_PORTS="$ws/vcpkg/overlays" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-canopy `
+            -DX_VCPKG_APPLOCAL_DEPS_INSTALL=ON `
+            -DCANOPY_ENABLE_VIRTUAL_ADAPTERS=${{ inputs.enable_virtual_adapters && 'ON' || 'OFF' }} `
+            -DCANOPY_WISPCAN_SDK_DIR="$env:CANOPY_WISPCAN_SDK_DIR" `
+            -DCANOPY_ASTRIAL_DIR="$env:CANOPY_ASTRIAL_DIR" `
+            -DCANOPY_WIRELINK_DIR="$env:CANOPY_WIRELINK_DIR" `
+            -DWIRELINK_WLC_EXECUTABLE="$env:WIRELINK_WLC_EXECUTABLE"
+          cmake --build build --target canopy_core canopy_ui -j 2
+          cmake --build build -j 1
+
+      - name: Run tests
+        shell: pwsh
+        env:
+          GSK_RENDERER: cairo
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Build Inno Setup installer and portable ZIP
+        shell: pwsh
+        run: |
+          pwsh -File packaging/windows/package_windows.ps1 `
+            -BuildDir build `
+            -SourceDir . `
+            -Version "${{ needs.prepare.outputs.version }}" `
+            -OutputDir dist
+
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-x64
+          path: dist/*
+
+  publish:
+    name: Assemble checksums and publish Release
+    needs: [prepare, package-linux, package-macos, package-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload combined release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: canopy-${{ needs.prepare.outputs.version }}-release
+          path: release-assets/*
+
+      - name: Publish GitHub Release
+        if: needs.prepare.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: Canopy ${{ needs.prepare.outputs.tag }}
+          prerelease: ${{ needs.prepare.outputs.prerelease }}
+          generate_release_notes: true
+          files: release-assets/*

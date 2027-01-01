@@ -1,0 +1,94 @@
+name: Setup Canopy First-Party Dependencies
+description: Checkout pinned wispcan-sdk, astrial, wirelink, wlc and provide host wlc binary
+inputs:
+  wispcan_sdk_ref:
+    description: wispcan-sdk git ref
+    required: false
+    default: f5baddb4b69059dca3f545879cecb736582653d9
+  astrial_ref:
+    description: astrial git ref
+    required: false
+    default: 9ef9690323e1f707714f5c5b69c2ef79a94f6769
+  wirelink_ref:
+    description: wirelink git ref
+    required: false
+    default: 4c15502960dd748b447b04c8e37fb685255424a4
+  wlc_ref:
+    description: wlc git ref
+    required: false
+    default: 9f43b81058fee492feb10a5f33edca6ecbbe3fbc
+
+runs:
+  using: composite
+  steps:
+    - name: Preserve template line endings
+      shell: bash
+      run: git config --global core.autocrlf false
+
+    - name: Checkout wispcan-sdk
+      uses: actions/checkout@v4
+      with:
+        repository: starwey604/wispcan-sdk
+        ref: ${{ inputs.wispcan_sdk_ref }}
+        path: .deps/wispcan-sdk
+
+    - name: Checkout astrial
+      uses: actions/checkout@v4
+      with:
+        repository: starwey604/astrial
+        ref: ${{ inputs.astrial_ref }}
+        path: .deps/astrial
+
+    - name: Checkout wirelink
+      uses: actions/checkout@v4
+      with:
+        repository: starwey604/wirelink
+        ref: ${{ inputs.wirelink_ref }}
+        path: .deps/wirelink
+
+    - name: Restore cached wlc binary
+      id: wlc-cache
+      uses: actions/cache@v4
+      with:
+        path: .deps/wlc-bin
+        key: wlc-${{ runner.os }}-${{ runner.arch }}-${{ inputs.wlc_ref }}
+
+    - name: Checkout wlc
+      if: steps.wlc-cache.outputs.cache-hit != 'true'
+      uses: actions/checkout@v4
+      with:
+        repository: starwey604/wlc
+        ref: ${{ inputs.wlc_ref }}
+        path: .deps/wlc
+
+    - name: Build wlc
+      if: steps.wlc-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal
+        cargo +stable build --release --locked --manifest-path .deps/wlc/Cargo.toml
+        mkdir -p .deps/wlc-bin
+        if [[ "${RUNNER_OS}" == "Windows" ]]; then
+          cp .deps/wlc/target/release/wlc.exe .deps/wlc-bin/wlc.exe
+        else
+          cp .deps/wlc/target/release/wlc .deps/wlc-bin/wlc
+          chmod +x .deps/wlc-bin/wlc
+        fi
+
+    - name: Export dependency paths
+      shell: python
+      run: |
+        import os
+        from pathlib import Path
+
+        ws = Path(os.environ["GITHUB_WORKSPACE"])
+        wlc_name = "wlc.exe" if os.name == "nt" else "wlc"
+        env_lines = [
+            f"CANOPY_WISPCAN_SDK_DIR={(ws / '.deps/wispcan-sdk').as_posix()}",
+            f"CANOPY_ASTRIAL_DIR={(ws / '.deps/astrial').as_posix()}",
+            f"CANOPY_WIRELINK_DIR={(ws / '.deps/wirelink').as_posix()}",
+            f"WIRELINK_WLC_EXECUTABLE={(ws / '.deps/wlc-bin' / wlc_name).as_posix()}",
+        ]
+        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+            for line in env_lines:
+                fh.write(line + "\n")
