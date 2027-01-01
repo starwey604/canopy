@@ -1257,12 +1257,12 @@ struct CanopySession::Impl {
             if (changed)
                 next = std::min(next, publish_at);
             if (!shutdown && commands.empty()) {
-                if (waiting_commands.load(std::memory_order_relaxed) || next <= Clock::now()) {
+                if (waiting_commands.load(std::memory_order_relaxed)) {
                     // Release the non-fair Windows SRWLOCK so queued callers (e.g. E-Stop) are never starved.
                     lock.unlock();
                     std::this_thread::yield();
                     lock.lock();
-                } else {
+                } else if (next > Clock::now()) {
                     wake.wait_until(lock, next);
                 }
             }
