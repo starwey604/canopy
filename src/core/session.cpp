@@ -98,6 +98,7 @@ struct CanopySession::Impl {
     std::condition_variable wake;
     std::atomic_bool shutdown{}, cancel_upload{}, emergency{}, lost{}, reader_stop{}, diag_stop{};
     std::atomic_uint64_t drops{}, safety_epoch{};
+    std::atomic_uint32_t waiting_commands{};
     std::thread reader;
     std::vector<CanFrame> incoming, batch, history;
     std::deque<std::packaged_task<bool()>> commands;
@@ -293,10 +294,15 @@ struct CanopySession::Impl {
             publish();
             return ok;
         };
+        const bool on_worker = std::this_thread::get_id() == worker_id;
+        if (!on_worker)
+            waiting_commands.fetch_add(1, std::memory_order_relaxed);
         std::unique_lock lock(owner);
+        if (!on_worker)
+            waiting_commands.fetch_sub(1, std::memory_order_relaxed);
         if (shutdown)
             return false;
-        if (std::this_thread::get_id() == worker_id)
+        if (on_worker)
             return execute(); // reentrant notify callback
         std::packaged_task<bool()> task(execute);
         auto result = task.get_future();
@@ -999,12 +1005,12 @@ struct CanopySession::Impl {
     }
     Clock::time_point schedule(Clock::time_point now) {
         auto next = now + 5ms;
-        if (!s.mcu_scheduler)
+        if (!s.mcu_scheduler && !emergency && !shutdown && !lost)
             for (int i = 0; i < 8; ++i) {
                 auto& slot = s.slots[i];
                 if (!slot.active)
                     continue;
-                if (now >= due[i] && !emergency && !shutdown && !lost) {
+                if (now >= due[i]) {
                     if (transmit(slot.cfg.frame))
                         ++slot.tx_ok;
                     else
@@ -1250,8 +1256,16 @@ struct CanopySession::Impl {
             }
             if (changed)
                 next = std::min(next, publish_at);
-            if (!shutdown && commands.empty())
-                wake.wait_until(lock, next);
+            if (!shutdown && commands.empty()) {
+                if (waiting_commands.load(std::memory_order_relaxed) || next <= Clock::now()) {
+                    // Release the non-fair Windows SRWLOCK so queued callers (e.g. E-Stop) are never starved.
+                    lock.unlock();
+                    std::this_thread::yield();
+                    lock.lock();
+                } else {
+                    wake.wait_until(lock, next);
+                }
+            }
         }
         disconnect();
         {

@@ -146,7 +146,12 @@ int main() try {
     CHECK(!session.snapshot().slots[7].active);
     count = generic->bus_tx_count();
     std::this_thread::sleep_for(25ms);
-    CHECK(generic->bus_tx_count() == count && session.trace().size() == 8);
+    CHECK(generic->bus_tx_count() == count);
+    eventually([&] {
+        auto snap = session.snapshot();
+        return snap.trace_sequence >= count && snap.trace_size == 8;
+    });
+    CHECK(session.trace().size() == 8);
     for (auto& frame : session.trace())
         CHECK(frame.source == FrameSource::HostTx);
     auto captured = session.snapshot();
