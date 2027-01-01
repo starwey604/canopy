@@ -3,6 +3,18 @@
   "name": "canopy",
   "version-semver": "0.1.0",
   "builtin-baseline": "9e593bb18ea69cc5095e012465dcd675a822ed0d",
+  "vcpkg-configuration": {
+    "registries": [
+      {
+        "kind": "git",
+        "repository": "https://github.com/microsoft/vcpkg",
+        "baseline": "e9adee4ffe1961b5fcb1376b7c330f996067612b",
+        "packages": [
+          "cairo"
+        ]
+      }
+    ]
+  },
   "dependencies": [
     "gtkmm",
     "angle",

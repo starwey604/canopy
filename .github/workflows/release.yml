@@ -182,10 +182,13 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}\vcpkg-bincache
-          key: vcpkg-x64-windows-canopy-${{ hashFiles('vcpkg/**') }}
-          restore-keys: vcpkg-x64-windows-canopy-
+          key: vcpkg-x64-windows-canopy-${{ hashFiles('vcpkg/**') }}-ok
+          restore-keys: |
+            vcpkg-x64-windows-canopy-${{ hashFiles('vcpkg/**') }}-
+            vcpkg-x64-windows-canopy-
 
       - name: Install vcpkg dependencies
+        id: vcpkg-install
         shell: pwsh
         env:
           VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}\vcpkg-bincache,readwrite
@@ -201,12 +204,19 @@ jobs:
             --overlay-triplets="${{ github.workspace }}\vcpkg\triplets" `
             --overlay-ports="${{ github.workspace }}\vcpkg\overlays"
 
-      - name: Save vcpkg binary cache
-        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+      - name: Save complete vcpkg binary cache
+        if: steps.vcpkg-install.outcome == 'success' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}\vcpkg-bincache
-          key: vcpkg-x64-windows-canopy-${{ hashFiles('vcpkg/**') }}
+          key: vcpkg-x64-windows-canopy-${{ hashFiles('vcpkg/**') }}-ok
+
+      - name: Save partial vcpkg binary cache on failure
+        if: failure() && steps.vcpkg-install.outcome == 'failure'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\vcpkg-bincache
+          key: vcpkg-x64-windows-canopy-${{ hashFiles('vcpkg/**') }}-partial-${{ github.run_id }}
 
       - name: Configure and build
         shell: pwsh
