@@ -250,7 +250,7 @@ struct Motor {
             if (proto == Proto::V4) {
                 if (auto p = cm::decode_v4_param(f)) {
                     if (p->op == cm::V4Op::Read) {
-                        if (auto* meta = cm::v4_parameter(p->addr)) {
+                        if (cm::v4_parameter(p->addr)) {
                             auto reply = cm::v4_write_param(id, p->addr, params[p->addr], uses_fd());
                             reply.data[0] = uint8_t(cm::V4Op::Read);
                             emit(reply);

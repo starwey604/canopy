@@ -106,7 +106,7 @@ void AppSettings::load() {
     if (auto l = str(k_general, "language"))
         language_ = *l;
     if (auto id = str(k_connection, "adapter"); id && !id->empty()) {
-        ConnectionPreset p{*id};
+        ConnectionPreset p{*id, {}};
         auto& c = p.config;
         c.nominal_bitrate = uint32_t(num(k_connection, "nominal_bitrate", c.nominal_bitrate));
         c.data_bitrate = uint32_t(num(k_connection, "data_bitrate", c.data_bitrate));

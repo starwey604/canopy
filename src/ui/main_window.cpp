@@ -42,8 +42,10 @@ MainWindow::MainWindow(std::shared_ptr<CanopySession> session)
         icons->add_resource_path("/org/wispcan/canopy/icons");
     Gtk::Window::set_default_icon_name("org.wispcan.canopy");
     css_->load_from_resource("/org/wispcan/canopy/style.css");
-    Gtk::StyleProvider::add_provider_for_display(get_display(), css_,
-                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    css_display_ = get_display();
+    if (css_display_)
+        Gtk::StyleProvider::add_provider_for_display(css_display_, css_,
+                                                     GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     auto gtk_settings = get_settings();
     auto changed = sigc::mem_fun(*this, &MainWindow::update_theme);
     gtk_settings->property_gtk_theme_name().signal_changed().connect(changed);
@@ -517,7 +519,10 @@ void MainWindow::shutdown() {
 MainWindow::~MainWindow() {
     shutdown();
     popover_.unparent();
-    Gtk::StyleProvider::remove_provider_for_display(get_display(), css_);
+    if (css_display_) {
+        Gtk::StyleProvider::remove_provider_for_display(css_display_, css_);
+        css_display_.reset();
+    }
 }
 
 void MainWindow::update_theme() {

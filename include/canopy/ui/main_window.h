@@ -4,6 +4,7 @@
 #include "canopy/ui/sparkline_widget.h"
 #include "canopy/ui/modal_dialog.h"
 #include "canopy/ui/window_manager.h"
+#include <gdkmm/display.h>
 #include <gtkmm/applicationwindow.h>
 #include <gtkmm/cssprovider.h>
 #include <gtkmm/menubutton.h>
@@ -38,6 +39,7 @@ private:
     void refresh();
     void shutdown();
     AppSettings settings_;
+    Glib::RefPtr<Gdk::Display> css_display_;
     Glib::RefPtr<Gtk::CssProvider> css_ = Gtk::CssProvider::create();
     std::shared_ptr<CanopySession> session_;
     WindowManager window_manager_;
