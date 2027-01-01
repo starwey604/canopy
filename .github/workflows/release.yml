@@ -121,7 +121,7 @@ jobs:
   package-macos:
     name: Package macOS (.dmg)
     needs: prepare
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-deps
@@ -175,11 +175,6 @@ jobs:
         with:
           arch: x64
 
-      - name: Setup Python 3.12 for vcpkg ports
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
       - name: Restore vcpkg binary cache
         id: vcpkg-cache
         uses: actions/cache/restore@v4
@@ -196,6 +191,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "${{ runner.temp }}\vcpkg-bincache" | Out-Null
           $baseline = (Get-Content -Raw vcpkg\vcpkg.json | ConvertFrom-Json).'builtin-baseline'
           git -C "$env:VCPKG_INSTALLATION_ROOT" fetch --depth=1 origin $baseline
+          git -C "$env:VCPKG_INSTALLATION_ROOT" checkout --force $baseline
           & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install `
             --x-manifest-root="${{ github.workspace }}\vcpkg" `
             --x-install-root="${{ github.workspace }}\build\vcpkg_installed" `

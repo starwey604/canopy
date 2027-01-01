@@ -17,7 +17,7 @@ void SparklineWidget::update(const std::array<BusSample, 60>& samples) {
 }
 void SparklineWidget::snapshot_vfunc(const Glib::RefPtr<Gtk::Snapshot>& snapshot) {
     const int w = get_width(), h = get_height();
-    auto cr = snapshot->append_cairo(Gdk::Graphene::Rect(0, 0, w, h));
+    auto cr = snapshot->append_cairo(Gdk::Rectangle(0, 0, w, h));
     double peak = std::max(1., std::ranges::max(values_));
     for (size_t i = 0; i < values_.size(); ++i)
         cr->line_to((w - 3) * i / 59., h - 3 - values_[i] / peak * (h - 6));

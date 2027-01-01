@@ -20,7 +20,12 @@
 namespace canopy::ui {
 namespace {
 using Snapshot = Glib::RefPtr<Gtk::Snapshot>;
-using Rect = Gdk::Graphene::Rect;
+struct Rect {
+    graphene_rect_t raw{};
+    Rect() { graphene_rect_init(&raw, 0, 0, 0, 0); }
+    Rect(float x, float y, float w, float h) { graphene_rect_init(&raw, x, y, w, h); }
+    const graphene_rect_t* gobj() const { return &raw; }
+};
 using Samples = std::span<const TelemetrySample>;
 constexpr float gutter = 58, footer = 24, gap = 8;
 constexpr std::array presets{2, 5, 10, 30};
@@ -166,9 +171,15 @@ public:
     }
 
 private:
+    static void append_color(const Snapshot& snapshot, Color ink, const Rect& bounds) {
+        auto rgba = ink.rgba();
+        gtk_snapshot_append_color(snapshot->gobj(), rgba.gobj(), bounds.gobj());
+    }
+
     static void stroke_curve(const Snapshot& snapshot, const Curve& curve) {
         const auto& s = curve.scale;
-        snapshot->push_clip(Rect(s.x, s.top, s.width, s.height));
+        Rect clip(s.x, s.top, s.width, s.height);
+        gtk_snapshot_push_clip(snapshot->gobj(), clip.gobj());
         auto* stroke = gsk_stroke_new(curve.stroke());
         gsk_stroke_set_line_join(stroke, GSK_LINE_JOIN_ROUND);
         gsk_stroke_set_line_cap(stroke, GSK_LINE_CAP_ROUND);
@@ -183,19 +194,19 @@ private:
     }
 
     static void rounded_box(const Snapshot& snapshot, const Rect& bounds, float radius, Color ink) {
-        // The gtkmm rounded clip wrapper requires 4.20; Canopy supports 4.16.
+        // The gtkmm rounded clip wrapper requires 4.20; Canopy supports 4.10+.
         GskRoundedRect clip;
         gsk_rounded_rect_init_from_rect(&clip, bounds.gobj(), radius);
         gtk_snapshot_push_rounded_clip(snapshot->gobj(), &clip);
-        snapshot->append_color(ink.rgba(), bounds);
+        append_color(snapshot, ink, bounds);
         snapshot->pop();
     }
 
     void snapshot_vfunc(const Snapshot& snapshot) override {
         auto& palette = frame.palette;
-        snapshot->append_color(palette.background.rgba(), Rect(0, 0, get_width(), get_height()));
+        append_color(snapshot, palette.background, Rect(0, 0, float(get_width()), float(get_height())));
         for (const auto& line : frame.grid)
-            snapshot->append_color(line.color.rgba(), line.bounds);
+            append_color(snapshot, line.color, line.bounds);
         for (const auto& curve : frame.curves)
             if (curve.path)
                 stroke_curve(snapshot, curve);
@@ -209,7 +220,9 @@ private:
             int w, h;
             layout->get_pixel_size(w, h);
             snapshot->save();
-            snapshot->translate(Gdk::Graphene::Point(std::round(x - w * anchor), std::round(y - h * .5f)));
+            graphene_point_t origin{};
+            graphene_point_init(&origin, std::round(x - w * anchor), std::round(y - h * .5f));
+            gtk_snapshot_translate(snapshot->gobj(), &origin);
             snapshot->append_layout(layout, ink.rgba());
             snapshot->restore();
         };
@@ -223,8 +236,8 @@ private:
             (it != frame.samples.begin() && t - (it - 1)->timestamp_us < it->timestamp_us - t))
             --it;
         float x = gutter + frame.plot_width() * (1 - (frame.end - it->timestamp_us) / frame.duration);
-        snapshot->append_color(palette.cursor.rgba(), Rect(std::floor(x * frame.scale) / frame.scale, 0,
-                                                           1 / frame.scale, frame.bottom()));
+        append_color(snapshot, palette.cursor,
+                     Rect(std::floor(x * frame.scale) / frame.scale, 0, 1 / frame.scale, frame.bottom()));
         std::array<std::string, kMaxTelemetryChannels> rows;
         int width = 106, lines = 1;
         for (size_t i = 0; i < frame.count; ++i) {
@@ -253,8 +266,7 @@ private:
             if (rows[i].empty())
                 continue;
             y += 19;
-            snapshot->append_color(Color(frame.curves[i].meta.color_rgba).rgba(),
-                                   Rect(left + 10, y - 1, 9, 3));
+            append_color(snapshot, Color(frame.curves[i].meta.color_rgba), Rect(left + 10, y - 1, 9, 3));
             text(rows[i], left + 24, y, palette.text);
         }
     }
@@ -495,7 +507,8 @@ struct WaveformWidget::Impl {
         reset_data();
         floor = seq = epoch = 0;
         stream = std::move(next);
-        legend.remove_all();
+        while (auto* child = legend.get_first_child())
+            legend.remove(*child);
         pills = {};
         labels = {};
         frame.count = stream ? stream->channel_count() : 0;
