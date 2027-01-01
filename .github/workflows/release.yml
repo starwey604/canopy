@@ -144,7 +144,9 @@ jobs:
           cmake --build build --parallel
 
       - name: Run tests
-        run: ctest --test-dir build --output-on-failure -j 4
+        env:
+          GSK_RENDERER: cairo
+        run: ctest --test-dir build --output-on-failure
 
       - name: Build standalone .dmg
         run: |

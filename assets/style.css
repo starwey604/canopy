@@ -1,85 +1,35 @@
-.canopy-light {
-  --paper: #F7F7F5;
-  --surface: #FFFFFF;
-  --ink: #20292D;
-  --muted: #56646C;
-  --line: #DCE2E2;
-  --field: #FFFFFF;
-  --hover: #EBF0F0;
-  --accent: #32B5A1;
-  --accent-hover: #2AA592;
-  --on-accent: #092A25;
-  --accent-ink: #076C60;
-  --tint: #D9F4EF;
-  --blue: #2058A1;
-  --blue-bg: #E4F0FF;
-  --ok: #176244;
-  --ok-bg: #DDF4E8;
-  --warn: #805000;
-  --warn-bg: #FFF0CF;
-  --err: #AF1740;
-  --err-bg: #FFE4EB;
-  --danger-solid: #C31843;
-  --danger-solid-hover: #A8133A;
-  --kbd-bg: #F0F2F2;
-}
-.canopy-dark {
-  --paper: #181B1F;
-  --surface: #21252B;
-  --ink: #E8EDF2;
-  --muted: #AFBBC6;
-  --line: #38414B;
-  --field: #181C21;
-  --hover: #303A42;
-  --accent: #47CBB7;
-  --accent-hover: #5FD8C5;
-  --on-accent: #092A25;
-  --accent-ink: #66DECA;
-  --tint: #163E39;
-  --blue: #96C6FF;
-  --blue-bg: #203957;
-  --ok: #89E3B5;
-  --ok-bg: #193F33;
-  --warn: #FFD288;
-  --warn-bg: #47351D;
-  --err: #FF9BB2;
-  --err-bg: #482231;
-  --danger-solid: #D2335A;
-  --danger-solid-hover: #E04A6F;
-  --kbd-bg: #2B3138;
-}
 .canopy-light, .canopy-dark {
   font-family: "Inter", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif;
   font-variant-numeric: tabular-nums;
   font-size: 13px;
 }
-.canopy-light, .canopy-dark { background: var(--paper); color: var(--ink); }
+.canopy-light, .canopy-dark { background: @canopy-paper; color: @canopy-ink; }
 /* Beat desktop theme (e.g. Breeze Dark) direct `label` rules while letting
    button labels inherit button ink and utility classes override freely. */
-label { color: var(--ink); }
+label { color: @canopy-ink; }
 button label { color: inherit; }
 .canopy-light .canopy-surface, .canopy-light .canopy-toolbar, .canopy-light popover contents, .canopy-light popover > arrow,
 .canopy-dark .canopy-surface, .canopy-dark .canopy-toolbar, .canopy-dark popover contents, .canopy-dark popover > arrow {
-  background: var(--surface);
-  color: var(--ink);
-  border-color: var(--line);
+  background: @canopy-surface;
+  color: @canopy-ink;
+  border-color: @canopy-line;
 }
 .canopy popover > contents { font-weight: normal; }
 .canopy-mono, .canopy-stats, .canopy-measured, .canopy-target {
   font-family: "Cascadia Mono", "DejaVu Sans Mono", "Noto Sans CJK SC", monospace;
   font-variant-numeric: tabular-nums;
 }
-.canopy-muted { color: var(--muted); }
+.canopy-muted { color: @canopy-muted; }
 .canopy-heading { font-size: 15px; font-weight: 700; }
-.canopy-section { font-weight: 600; color: var(--accent-ink); }
+.canopy-section { font-weight: 600; color: @canopy-accent-ink; }
 .canopy-small, .canopy-stats, .canopy-footer { font-size: 12px; }
 .canopy-stats { font-weight: 600; }
-.canopy-spark { color: var(--accent); }
+.canopy-spark { color: @canopy-accent; }
 
 .canopy button {
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--line);
+  background: @canopy-surface;
+  color: @canopy-ink;
+  border: 1px solid @canopy-line;
   border-radius: 5px;
   min-height: 24px;
   min-width: 16px;
@@ -88,65 +38,65 @@ button label { color: inherit; }
   box-shadow: none;
   text-shadow: none;
 }
-.canopy button:hover { background: var(--hover); }
+.canopy button:hover { background: @canopy-hover; }
 .canopy button:checked {
-  color: var(--accent-ink); background: var(--tint); border-color: var(--accent);
+  color: @canopy-accent-ink; background: @canopy-tint; border-color: @canopy-accent;
 }
 .canopy button.canopy-primary,
 .canopy-modes button:checked, .canopy-modes button:checked:hover {
-  background: var(--accent);
+  background: @canopy-accent;
   border-color: transparent;
-  color: var(--on-accent);
+  color: @canopy-on-accent;
   font-weight: 650;
 }
-.canopy button.canopy-primary:hover { background: var(--accent-hover); }
+.canopy button.canopy-primary:hover { background: @canopy-accent-hover; }
 .canopy button:disabled { opacity: 0.55; }
-.canopy button:focus-visible { outline: 2px solid var(--accent); }
+.canopy button:focus-visible { outline: 2px solid @canopy-accent; }
 .canopy entry, .canopy searchentry, .canopy spinbutton {
-  background: var(--field); color: var(--ink);
-  caret-color: var(--accent-ink);
-  box-shadow: none; border: 1px solid var(--line);
+  background: @canopy-field; color: @canopy-ink;
+  caret-color: @canopy-accent-ink;
+  box-shadow: none; border: 1px solid @canopy-line;
   border-radius: 5px; min-height: 30px;
 }
 .canopy entry text, .canopy searchentry text, .canopy spinbutton text {
   color: inherit; background: transparent;
 }
 .canopy entry:disabled, .canopy searchentry:disabled, .canopy spinbutton:disabled {
-  color: var(--muted); opacity: 0.65;
+  color: @canopy-muted; opacity: 0.65;
 }
-.canopy placeholder { color: var(--muted); }
-.canopy entry.canopy-invalid { border-color: var(--err); }
+.canopy placeholder { color: @canopy-muted; }
+.canopy entry.canopy-invalid { border-color: @canopy-err; }
 .canopy spinbutton button {
   border-radius: 0; border-width: 0 0 0 1px; padding: 1px 4px;
 }
-.canopy checkbutton { color: var(--ink); }
+.canopy checkbutton { color: @canopy-ink; }
 .canopy checkbutton check { border-radius: 4px; }
-.canopy switch { background: var(--line); border: 1px solid var(--line); color: var(--muted); }
-.canopy switch slider { background: #FFFFFF; border: 1px solid var(--line); }
+.canopy switch { background: @canopy-line; border: 1px solid @canopy-line; color: @canopy-muted; }
+.canopy switch slider { background: #FFFFFF; border: 1px solid @canopy-line; }
 .canopy switch:checked slider { background: #FFFFFF; border-color: transparent; }
 .canopy check:checked, .canopy radio:checked, .canopy switch:checked, .canopy progressbar progress {
-  color: var(--on-accent); background: var(--accent); border-color: var(--accent);
+  color: @canopy-on-accent; background: @canopy-accent; border-color: @canopy-accent;
 }
-.canopy progressbar trough { background: var(--line); min-height: 6px; }
+.canopy progressbar trough { background: @canopy-line; min-height: 6px; }
 .canopy progressbar progress { min-height: 6px; }
 .canopy popover listview {
-  background: var(--surface); color: var(--ink);
+  background: @canopy-surface; color: @canopy-ink;
 }
 .canopy popover row:hover,
 .canopy popover row:focus,
 .canopy popover modelbutton:hover,
 .canopy popover modelbutton:selected,
 .canopy popover modelbutton:focus,
-.canopy popover modelbutton:active { background: var(--hover); color: var(--ink); outline: none; }
-.canopy popover listview row:selected, .canopy popover listview row:selected:hover { background: var(--tint); color: var(--ink); }
+.canopy popover modelbutton:active { background: @canopy-hover; color: @canopy-ink; outline: none; }
+.canopy popover listview row:selected, .canopy popover listview row:selected:hover { background: @canopy-tint; color: @canopy-ink; }
 headerbar.canopy-bar {
   min-height: 52px; padding: 0 10px;
-  box-shadow: none; border-bottom: 1px solid var(--line);
+  box-shadow: none; border-bottom: 1px solid @canopy-line;
 }
 .canopy-bar windowcontrols button {
   border: none;
   background: transparent;
-  color: var(--ink);
+  color: @canopy-ink;
   min-width: 28px;
   min-height: 28px;
   padding: 0;
@@ -164,128 +114,128 @@ headerbar.canopy-bar {
   padding: 0;
   margin: 0;
 }
-.canopy-bar windowcontrols button:hover { background: var(--hover); color: var(--ink); }
-.canopy-bar windowcontrols button:active { background: var(--line); color: var(--ink); }
-.canopy-bar windowcontrols button.close:hover { background: var(--danger-solid); color: #FFFFFF; }
-.canopy-bar windowcontrols button.close:active { background: var(--danger-solid-hover); color: #FFFFFF; }
-.canopy-bar button.canopy-adapter { background: var(--paper); }
+.canopy-bar windowcontrols button:hover { background: @canopy-hover; color: @canopy-ink; }
+.canopy-bar windowcontrols button:active { background: @canopy-line; color: @canopy-ink; }
+.canopy-bar windowcontrols button.close:hover { background: @canopy-danger-solid; color: #FFFFFF; }
+.canopy-bar windowcontrols button.close:active { background: @canopy-danger-solid-hover; color: #FFFFFF; }
+.canopy-bar button.canopy-adapter { background: @canopy-paper; }
 .canopy-modes {
   border-radius: 6px;
-  background: var(--hover);
+  background: @canopy-hover;
   padding: 3px;
 }
 .canopy-modes button {
   margin: 0; padding: 2px 12px; min-width: 55px; min-height: 23px;
   border: none; border-radius: 4px; background: transparent;
-  color: var(--muted); font-weight: 600;
+  color: @canopy-muted; font-weight: 600;
 }
-.canopy-modes button:hover { background: var(--surface); }
+.canopy-modes button:hover { background: @canopy-surface; }
 .canopy button.canopy-estop {
-  color: var(--err); background: transparent;
-  border-color: var(--err); font-weight: 700;
+  color: @canopy-err; background: transparent;
+  border-color: @canopy-err; font-weight: 700;
 }
 .canopy button.canopy-estop:hover:not(:disabled),
 .canopy button.canopy-estop-armed {
-  background: var(--danger-solid); color: #FFFFFF; border-color: var(--danger-solid);
+  background: @canopy-danger-solid; color: #FFFFFF; border-color: @canopy-danger-solid;
 }
-.canopy button.canopy-estop-armed:hover { background: var(--danger-solid-hover); }
+.canopy button.canopy-estop-armed:hover { background: @canopy-danger-solid-hover; }
 .canopy button.canopy-estop-armed label, .canopy button.canopy-estop-armed image { color: #FFFFFF; }
-.canopy-toolbar { padding: 8px 13px; border-bottom: 1px solid var(--line); }
-.canopy-footer { min-height: 30px; border-top: 1px solid var(--line); padding: 0 14px; }
+.canopy-toolbar { padding: 8px 13px; border-bottom: 1px solid @canopy-line; }
+.canopy-footer { min-height: 30px; border-top: 1px solid @canopy-line; padding: 0 14px; }
 .canopy-toolbar button.canopy-disclosure { background: transparent; border-color: transparent; font-weight: 650; }
-.canopy-toolbar button.canopy-disclosure:hover { background: var(--hover); }
-.canopy-inspector { background: var(--surface); color: var(--ink); }
+.canopy-toolbar button.canopy-disclosure:hover { background: @canopy-hover; }
+.canopy-inspector { background: @canopy-surface; color: @canopy-ink; }
 .canopy-drawer {
-  border-left: 1px solid var(--line);
+  border-left: 1px solid @canopy-line;
   box-shadow: -5px 0 14px rgba(0,0,0,.09);
 }
 .canopy-drawer button { padding: 2px 7px; }
-.canopy-card { border-radius: 6px; border: 1px solid var(--line); padding: 12px 15px; }
+.canopy-card { border-radius: 6px; border: 1px solid @canopy-line; padding: 12px 15px; }
 .canopy-card button { padding: 2px 8px; }
-.canopy-metrics { background: var(--paper); border-radius: 5px; padding: 10px; }
-.canopy-measured { color: var(--blue); }
-.canopy-target { color: var(--accent-ink); }
+.canopy-metrics { background: @canopy-paper; border-radius: 5px; padding: 10px; }
+.canopy-measured { color: @canopy-blue; }
+.canopy-target { color: @canopy-accent-ink; }
 scale.canopy-dual-slider { padding: 0 11px; opacity: 0; }
 scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
 .canopy .canopy-slider-bound {
   min-height: 22px;
   padding: 1px 6px;
   font-size: 12px;
-  color: var(--muted);
+  color: @canopy-muted;
   background: transparent;
-  border: 1px solid var(--line);
+  border: 1px solid @canopy-line;
 }
 .canopy .canopy-slider-bound:hover, .canopy .canopy-slider-bound:focus-within {
-  border-color: var(--accent);
-  background: var(--field);
-  color: var(--ink);
+  border-color: @canopy-accent;
+  background: @canopy-field;
+  color: @canopy-ink;
 }
 .canopy .canopy-slider-bound.canopy-invalid {
-  border-color: var(--err);
-  color: var(--err);
+  border-color: @canopy-err;
+  color: @canopy-err;
 }
-.canopy-slot { padding: 2px 6px; border-bottom: 1px solid var(--line); }
+.canopy-slot { padding: 2px 6px; border-bottom: 1px solid @canopy-line; }
 .canopy-slot button { padding: 1px 9px; min-height: 22px; }
 .canopy-slot .canopy-mono { font-size: 12px; }
-.canopy paned > separator { background: var(--line); min-height: 1px; min-width: 1px; }
-.canopy paned > separator:hover { background: var(--accent); }
+.canopy paned > separator { background: @canopy-line; min-height: 1px; min-width: 1px; }
+.canopy paned > separator:hover { background: @canopy-accent; }
 
 .canopy columnview, .canopy columnview listview {
-  background: var(--surface); color: var(--ink);
+  background: @canopy-surface; color: @canopy-ink;
 }
 .canopy columnview header button {
-  color: var(--muted); background: var(--paper);
-  border: none; border-bottom: 1px solid var(--line);
+  color: @canopy-muted; background: @canopy-paper;
+  border: none; border-bottom: 1px solid @canopy-line;
   border-radius: 0; font-size: 12px; font-weight: 600; padding: 4px 9px;
 }
-.canopy columnview header button separator { background: var(--line); }
-.canopy columnview row { min-height: 32px; border-color: var(--line); }
-.canopy columnview row:hover { background: var(--hover); }
-.canopy columnview row:selected { background: var(--tint); color: var(--ink); }
+.canopy columnview header button separator { background: @canopy-line; }
+.canopy columnview row { min-height: 32px; border-color: @canopy-line; }
+.canopy columnview row:hover { background: @canopy-hover; }
+.canopy columnview row:selected { background: @canopy-tint; color: @canopy-ink; }
 .canopy columnview cell { padding: 2px 9px; }
 .canopy columnview .canopy-id { font-weight: 700; }
 .canopy-banner-info, .canopy-banner-warn { padding: 6px 10px; border-radius: 5px; }
 .canopy-pill-ok, .canopy-pill-warn, .canopy-pill-err, .canopy-pill-wisp, .canopy-pill-idle, .canopy-badge-rx, .canopy-badge-tx, .canopy-badge-mcu, .canopy-badge-err {
   border-radius: 4px; padding: 2px 7px; font-size: 12px; font-weight: 600;
 }
-.canopy-pill-ok, .canopy-bar button.canopy-pill-ok { color: var(--ok); background: var(--ok-bg); }
-.canopy-pill-idle, .canopy-bar button.canopy-pill-idle { color: var(--muted); background: var(--hover); }
+.canopy-pill-ok, .canopy-bar button.canopy-pill-ok { color: @canopy-ok; background: @canopy-ok-bg; }
+.canopy-pill-idle, .canopy-bar button.canopy-pill-idle { color: @canopy-muted; background: @canopy-hover; }
 .canopy-pill-warn, .canopy-banner-warn, .canopy-badge-mcu, .canopy-bar button.canopy-pill-warn {
-  color: var(--warn); background: var(--warn-bg);
+  color: @canopy-warn; background: @canopy-warn-bg;
 }
 .canopy-pill-err, .canopy-badge-err, .canopy-bar button.canopy-pill-err,.canopy-banner-info.canopy-banner-warn {
-  color: var(--err); background: var(--err-bg);
+  color: @canopy-err; background: @canopy-err-bg;
 }
-.canopy-pill-wisp, .canopy-badge-rx, .canopy-banner-info { color: var(--accent-ink); background: var(--tint); }
-.canopy-badge-tx { color: var(--blue); background: var(--blue-bg); }
+.canopy-pill-wisp, .canopy-badge-rx, .canopy-banner-info { color: @canopy-accent-ink; background: @canopy-tint; }
+.canopy-badge-tx { color: @canopy-blue; background: @canopy-blue-bg; }
 
 /* Keep native control glyphs legible even when the desktop skin is the
    opposite brightness. Avoid negative overlay-slider margins in Breeze. */
-.canopy scrollbar slider { margin: 0; border: 0; background: var(--muted); opacity: .6; }
+.canopy scrollbar slider { margin: 0; border: 0; background: @canopy-muted; opacity: .6; }
 .canopy scrollbar.horizontal slider { min-height: 5px; min-width: 24px; }
 .canopy scrollbar.vertical slider { min-width: 5px; min-height: 24px; }
-.canopy spinbutton button image, .canopy searchentry image, .canopy dropdown arrow { color: var(--muted); }
-.canopy spinbutton:not(.vertical) button { color: var(--ink); }
+.canopy spinbutton button image, .canopy searchentry image, .canopy dropdown arrow { color: @canopy-muted; }
+.canopy spinbutton:not(.vertical) button { color: @canopy-ink; }
 .canopy checkbutton check:not(:checked),
 .canopy popover.menu check:not(:checked),
 .canopy popover.menu radio:not(:checked) {
-  border: 1px solid var(--muted); background: var(--field); box-shadow: none;
+  border: 1px solid @canopy-muted; background: @canopy-field; box-shadow: none;
 }
 .canopy checkbutton:disabled { opacity: .58; }
 .canopy button:disabled, .canopy button:disabled label {
-  color: var(--muted); opacity: 1;
+  color: @canopy-muted; opacity: 1;
 }
-.canopy button:disabled { background: var(--paper); border-color: var(--line); }
-.canopy .canopy-estop:disabled label { color: var(--err); }
-.canopy button.canopy-estop:disabled { background: transparent; color: var(--err); border-color: var(--err); }
+.canopy button:disabled { background: @canopy-paper; border-color: @canopy-line; }
+.canopy .canopy-estop:disabled label { color: @canopy-err; }
+.canopy button.canopy-estop:disabled { background: transparent; color: @canopy-err; border-color: @canopy-err; }
 .canopy .canopy-slot button:disabled { opacity: .75; }
-.canopy .canopy-slot button:not(:disabled) { color: var(--accent-ink); }
+.canopy .canopy-slot button:not(:disabled) { color: @canopy-accent-ink; }
 .canopy .canopy-metrics { padding: 8px 10px; }
 .canopy-disclosure:not(:checked) image { -gtk-icon-transform: rotate(-90deg); }
 
-.canopy-waveform { background: var(--surface); border-left: 1px solid var(--line); }
-.canopy-waveform-toolbar { padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--surface); }
-.canopy-waveform-legend { padding: 6px 10px; border-top: 1px solid var(--line); background: var(--paper); }
+.canopy-waveform { background: @canopy-surface; border-left: 1px solid @canopy-line; }
+.canopy-waveform-toolbar { padding: 6px 10px; border-bottom: 1px solid @canopy-line; background: @canopy-surface; }
+.canopy-waveform-legend { padding: 6px 10px; border-top: 1px solid @canopy-line; background: @canopy-paper; }
 .canopy-waveform-pill { padding: 2px 8px; font-size: 12px; border-radius: 4px; }
 .canopy-waveform-pill:not(:checked) { opacity: 0.48; }
 .canopy-waveform-toolbar .canopy-modes button { min-width: 28px; padding: 2px 6px; }
@@ -304,7 +254,7 @@ scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
 }
 .canopy .canopy-modal-dialog {
   border-radius: 10px;
-  border: 1px solid var(--line);
+  border: 1px solid @canopy-line;
   box-shadow: 0 20px 52px rgba(0, 0, 0, 0.28), 0 4px 14px rgba(0, 0, 0, 0.14);
 }
 .canopy .canopy-modal-header {
@@ -325,37 +275,37 @@ scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
   padding: 2px 6px;
   font-size: 15px;
   font-weight: 700;
-  color: var(--muted);
+  color: @canopy-muted;
 }
 .canopy button.canopy-modal-close:hover {
-  background: var(--hover);
-  color: var(--ink);
+  background: @canopy-hover;
+  color: @canopy-ink;
 }
 
 /* Step 1 Brand Catalog */
 .canopy .canopy-catalog-search > image:first-child { margin-right: 8px; }
 .canopy button.canopy-brand-tile {
   border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--paper);
+  border: 1px solid @canopy-line;
+  background: @canopy-paper;
   padding: 10px;
   min-width: 136px;
   min-height: 164px;
   transition: background 140ms ease, border-color 140ms ease;
 }
 .canopy button.canopy-brand-tile.canopy-brand-active:hover {
-  background: var(--hover);
-  border-color: var(--accent);
+  background: @canopy-hover;
+  border-color: @canopy-accent;
 }
 .canopy button.canopy-brand-tile.canopy-brand-soon,
 .canopy button.canopy-brand-tile.canopy-brand-soon:disabled {
-  background: var(--paper);
-  border-color: var(--line);
+  background: @canopy-paper;
+  border-color: @canopy-line;
   opacity: 0.62;
 }
 .canopy .canopy-brand-media {
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background: @canopy-surface;
+  border: 1px solid @canopy-line;
   border-radius: 6px;
   min-height: 76px;
 }
@@ -363,7 +313,7 @@ scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
   font-size: 20px;
   font-weight: 750;
   letter-spacing: 1px;
-  color: var(--accent-ink);
+  color: @canopy-accent-ink;
 }
 .canopy .canopy-brand-name {
   font-size: 13px;
@@ -373,8 +323,8 @@ scale.canopy-dual-slider slider { min-width: 20px; min-height: 20px; }
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--hover);
-  color: var(--muted);
+  background: @canopy-hover;
+  color: @canopy-muted;
 }
 
 /* Full-Width Single-Row Motor Control Bar */
@@ -395,12 +345,12 @@ headerbar.canopy-bar .canopy-detail-actions button { min-width: 58px; }
   font-size: 12px;
   padding: 2px 7px;
   border-radius: 4px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  color: var(--muted);
+  background: @canopy-paper;
+  border: 1px solid @canopy-line;
+  color: @canopy-muted;
 }
 .canopy .canopy-metrics-strip {
-  background: var(--paper);
+  background: @canopy-paper;
   border-radius: 5px;
   padding: 5px 10px;
 }
@@ -410,11 +360,11 @@ headerbar.canopy-bar .canopy-detail-actions button { min-width: 58px; }
 
 /* Detail Split Window */
 .canopy .canopy-detail-sidebar {
-  background: var(--paper);
+  background: @canopy-paper;
 }
 .canopy .canopy-detail-section {
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background: @canopy-surface;
+  border: 1px solid @canopy-line;
   border-radius: 7px;
   padding: 12px 14px;
 }
@@ -424,8 +374,8 @@ headerbar.canopy-bar .canopy-detail-actions button { min-width: 58px; }
   background: transparent;
 }
 .canopy .canopy-brand-tile:disabled label { opacity: 1; }
-.canopy .canopy-brand-tile .canopy-pill-ok { color: var(--ok); }
-.canopy .canopy-brand-tile .canopy-brand-monogram { color: var(--accent-ink); }
+.canopy .canopy-brand-tile .canopy-pill-ok { color: @canopy-ok; }
+.canopy .canopy-brand-tile .canopy-brand-monogram { color: @canopy-accent-ink; }
 
 /* Damiao parameter editor */
 .canopy .canopy-dm-panel button { padding: 4px 6px; min-width: 16px; }
@@ -433,112 +383,112 @@ headerbar.canopy-bar .canopy-detail-actions button { min-width: 58px; }
 .canopy .canopy-dm-panel expander > title { font-weight: 600; }
 .canopy .canopy-dm-row { border-left: 3px solid transparent; padding: 2px 4px; }
 .canopy .canopy-dm-row.canopy-param-dirty {
-  background: var(--warn-bg);
-  border-left-color: var(--warn);
+  background: @canopy-warn-bg;
+  border-left-color: @canopy-warn;
 }
 
 .canopy .canopy-banner-err {
   padding: 6px 10px;
   border-radius: 5px;
-  color: var(--err);
-  background: var(--err-bg);
+  color: @canopy-err;
+  background: @canopy-err-bg;
 }
-.canopy .canopy-dji spinbutton.canopy-dirty { border-color: var(--accent); }
-.canopy .canopy-dji checkbutton.canopy-dirty label { color: var(--accent-ink); }
+.canopy .canopy-dji spinbutton.canopy-dirty { border-color: @canopy-accent; }
+.canopy .canopy-dji checkbutton.canopy-dirty label { color: @canopy-accent-ink; }
 .canopy .canopy-dji expander > title { font-weight: 600; padding: 5px 0; }
 
 /* LingKong and RobStride scan results and narrow parameter sidebar */
-.canopy .canopy-error-text { color: var(--err); }
-.canopy button.canopy-lk-node, .canopy button.canopy-rs-node { border-radius: 16px; color: var(--accent-ink); background: var(--tint); }
-.canopy button.canopy-lk-node:hover, .canopy button.canopy-rs-node:hover { border-color: var(--accent); }
+.canopy .canopy-error-text { color: @canopy-err; }
+.canopy button.canopy-lk-node, .canopy button.canopy-rs-node { border-radius: 16px; color: @canopy-accent-ink; background: @canopy-tint; }
+.canopy button.canopy-lk-node:hover, .canopy button.canopy-rs-node:hover { border-color: @canopy-accent; }
 .canopy .canopy-lk-panel button, .canopy .canopy-rs-panel button { padding: 2px 6px; }
 .canopy .canopy-lk-panel spinbutton button, .canopy .canopy-rs-panel spinbutton button { padding: 1px 2px; }
 .canopy .canopy-lk-panel expander > title, .canopy .canopy-rs-panel expander > title { font-weight: 600; padding: 4px 0; }
-.canopy .canopy-lk-panel .canopy-dirty, .canopy .canopy-rs-panel .canopy-dirty { border-color: var(--accent); }
+.canopy .canopy-lk-panel .canopy-dirty, .canopy .canopy-rs-panel .canopy-dirty { border-color: @canopy-accent; }
 
 /* ---- Release shell: header, footer, status dots ---- */
-.canopy-dot { font-size: 11px; color: var(--muted); }
+.canopy-dot { font-size: 11px; color: @canopy-muted; }
 .canopy-dot-ok { color: #2FB879; }
 .canopy-dot-warn { color: #E3A21A; }
-.canopy-dot-err { color: var(--danger-solid); }
-.canopy-dot-wisp { color: var(--accent); }
-.canopy-dot-idle { color: var(--muted); }
+.canopy-dot-err { color: @canopy-danger-solid; }
+.canopy-dot-wisp { color: @canopy-accent; }
+.canopy-dot-idle { color: @canopy-muted; }
 .canopy-bar button.canopy-adapter { padding: 3px 10px; }
 .canopy-bar button.canopy-adapter.canopy-connect-cta {
-  background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 650;
+  background: @canopy-accent; color: @canopy-on-accent; border-color: transparent; font-weight: 650;
 }
-.canopy-bar button.canopy-adapter.canopy-connect-cta:hover { background: var(--accent-hover); }
+.canopy-bar button.canopy-adapter.canopy-connect-cta:hover { background: @canopy-accent-hover; }
 .canopy-bar button.canopy-adapter.canopy-connect-cta > box > label,
-.canopy-bar button.canopy-adapter.canopy-connect-cta > box > image { color: var(--on-accent); }
+.canopy-bar button.canopy-adapter.canopy-connect-cta > box > image { color: @canopy-on-accent; }
 .canopy-bar menubutton > button, .canopy-bar button.canopy-estop { min-height: 28px; }
 .canopy-bar menubutton > button { padding: 3px 7px; border-color: transparent; background: transparent; }
-.canopy-bar menubutton > button:hover, .canopy-bar menubutton > button:checked { background: var(--hover); }
-.canopy-bar .canopy-stats { font-size: 12px; font-weight: 600; color: var(--muted); }
+.canopy-bar menubutton > button:hover, .canopy-bar menubutton > button:checked { background: @canopy-hover; }
+.canopy-bar .canopy-stats { font-size: 12px; font-weight: 600; color: @canopy-muted; }
 .canopy-footer button.canopy-footer-health {
   background: transparent; border-color: transparent; min-height: 22px; padding: 1px 8px; font-size: 12px;
 }
-.canopy-footer button.canopy-footer-health:hover { background: var(--hover); }
+.canopy-footer button.canopy-footer-health:hover { background: @canopy-hover; }
 .canopy popover.menu contents { padding: 6px; }
 .canopy popover.menu modelbutton { border-radius: 5px; padding: 5px 10px; min-height: 26px; }
 .canopy popover.menu modelbutton:disabled,
-.canopy popover.menu modelbutton:disabled label { color: var(--muted); opacity: 0.6; }
-.canopy popover.menu label.title { color: var(--muted); font-size: 12px; font-weight: 600; padding: 4px 10px 2px 10px; }
-.canopy popover.menu separator { background: var(--line); margin: 4px 0; }
+.canopy popover.menu modelbutton:disabled label { color: @canopy-muted; opacity: 0.6; }
+.canopy popover.menu label.title { color: @canopy-muted; font-size: 12px; font-weight: 600; padding: 4px 10px 2px 10px; }
+.canopy popover.menu separator { background: @canopy-line; margin: 4px 0; }
 
 /* ---- Buttons ---- */
 .canopy button.canopy-icon-button { padding: 3px 6px; min-width: 18px; }
 .canopy menubutton.canopy-icon-button > button { padding: 3px 6px; min-width: 18px; }
 .canopy button.canopy-flat { background: transparent; border-color: transparent; }
-.canopy button.canopy-flat:hover { background: var(--hover); }
+.canopy button.canopy-flat:hover { background: @canopy-hover; }
 .canopy button.canopy-danger, .canopy button.canopy-danger:hover {
-  color: var(--err); border-color: var(--err); background: var(--err-bg);
+  color: @canopy-err; border-color: @canopy-err; background: @canopy-err-bg;
 }
 .canopy button.canopy-add-row {
-  background: transparent; border: 1px dashed var(--line); color: var(--muted);
+  background: transparent; border: 1px dashed @canopy-line; color: @canopy-muted;
   margin: 6px 0 2px 0; padding: 3px 12px;
 }
-.canopy button.canopy-add-row:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-ink); }
+.canopy button.canopy-add-row:hover:not(:disabled) { border-color: @canopy-accent; color: @canopy-accent-ink; }
 .canopy button.canopy-add-row label, .canopy button.canopy-add-row image { color: inherit; }
 
 /* ---- Empty states ---- */
 .canopy .canopy-empty-title { font-size: 18px; font-weight: 700; }
 .canopy .canopy-display { font-size: 22px; font-weight: 750; }
 .canopy .canopy-adapter-list {
-  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+  border: 1px solid @canopy-line; border-radius: 8px; background: @canopy-surface;
 }
-.canopy .canopy-adapter-row { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.canopy .canopy-adapter-row { padding: 10px 12px; border-bottom: 1px solid @canopy-line; }
 .canopy .canopy-adapter-row:last-child { border-bottom: none; }
 
 /* ---- Adapter page ---- */
-.canopy .canopy-page { background: var(--paper); }
+.canopy .canopy-page { background: @canopy-paper; }
 .canopy .canopy-card { padding: 16px 18px; border-radius: 8px; }
 .canopy .canopy-card-title { font-size: 15px; font-weight: 700; }
 .canopy .canopy-kv { min-height: 26px; }
-.canopy .canopy-kv-key { color: var(--muted); }
+.canopy .canopy-kv-key { color: @canopy-muted; }
 .canopy .canopy-steps { padding: 4px 0; }
 .canopy .canopy-step {
-  font-size: 12px; font-weight: 600; color: var(--muted);
-  padding: 2px 8px; border-radius: 10px; background: var(--hover);
+  font-size: 12px; font-weight: 600; color: @canopy-muted;
+  padding: 2px 8px; border-radius: 10px; background: @canopy-hover;
 }
-.canopy .canopy-step.canopy-step-done { color: var(--accent-ink); background: var(--tint); }
-.canopy .canopy-step.canopy-step-active { color: var(--on-accent); background: var(--accent); }
-.canopy .canopy-step.canopy-step-error { color: var(--err); background: var(--err-bg); }
-.canopy .canopy-step-line { min-height: 1px; background: var(--line); font-size: 1px; }
+.canopy .canopy-step.canopy-step-done { color: @canopy-accent-ink; background: @canopy-tint; }
+.canopy .canopy-step.canopy-step-active { color: @canopy-on-accent; background: @canopy-accent; }
+.canopy .canopy-step.canopy-step-error { color: @canopy-err; background: @canopy-err-bg; }
+.canopy .canopy-step-line { min-height: 1px; background: @canopy-line; font-size: 1px; }
 
 /* ---- Send pane ---- */
 .canopy .canopy-table-header {
-  padding: 4px 6px; border-bottom: 1px solid var(--line);
+  padding: 4px 6px; border-bottom: 1px solid @canopy-line;
   font-size: 12px; font-weight: 600;
 }
-.canopy .canopy-table-header label { color: var(--muted); }
+.canopy .canopy-table-header label { color: @canopy-muted; }
 .canopy .canopy-slot { padding: 3px 6px; min-height: 30px; }
-.canopy .canopy-slot-editor { padding: 8px 6px; border-top: 1px solid var(--line); margin-top: 4px; }
-.canopy .canopy-chip { border: 1px solid var(--line); border-radius: 14px; background: var(--paper); }
+.canopy .canopy-slot-editor { padding: 8px 6px; border-top: 1px solid @canopy-line; margin-top: 4px; }
+.canopy .canopy-chip { border: 1px solid @canopy-line; border-radius: 14px; background: @canopy-paper; }
 .canopy .canopy-chip button { border: none; background: transparent; min-height: 22px; padding: 1px 4px 1px 10px; }
 .canopy .canopy-chip button.canopy-icon-button { padding: 1px 6px; border-radius: 12px; }
-.canopy .canopy-chip button:hover { background: var(--hover); }
-.canopy .canopy-chip:hover { border-color: var(--accent); }
+.canopy .canopy-chip button:hover { background: @canopy-hover; }
+.canopy .canopy-chip:hover { border-color: @canopy-accent; }
 .canopy .canopy-kbd {
   font-family: "Cascadia Mono", "DejaVu Sans Mono", monospace; font-size: 12px;
-  padding: 1px 7px; border-radius: 4px; border: 1px solid var(--line); background: var(--kbd-bg);
+  padding: 1px 7px; border-radius: 4px; border: 1px solid @canopy-line; background: @canopy-kbd-bg;
 }

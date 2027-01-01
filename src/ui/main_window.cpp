@@ -43,9 +43,12 @@ MainWindow::MainWindow(std::shared_ptr<CanopySession> session)
     Gtk::Window::set_default_icon_name("org.wispcan.canopy");
     css_->load_from_resource("/org/wispcan/canopy/style.css");
     css_display_ = get_display();
-    if (css_display_)
+    if (css_display_) {
+        Gtk::StyleProvider::add_provider_for_display(css_display_, theme_css_,
+                                                     GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
         Gtk::StyleProvider::add_provider_for_display(css_display_, css_,
                                                      GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
     auto gtk_settings = get_settings();
     auto changed = sigc::mem_fun(*this, &MainWindow::update_theme);
     gtk_settings->property_gtk_theme_name().signal_changed().connect(changed);
@@ -521,6 +524,7 @@ MainWindow::~MainWindow() {
     popover_.unparent();
     if (css_display_) {
         Gtk::StyleProvider::remove_provider_for_display(css_display_, css_);
+        Gtk::StyleProvider::remove_provider_for_display(css_display_, theme_css_);
         css_display_.reset();
     }
 }
@@ -531,6 +535,7 @@ void MainWindow::update_theme() {
     if (dark == dark_ && has_css_class(dark ? "canopy-dark" : "canopy-light"))
         return;
     dark_ = dark;
+    theme_css_->load_from_resource(dark ? "/org/wispcan/canopy/theme-dark.css" : "/org/wispcan/canopy/theme-light.css");
     remove_css_class(dark ? "canopy-light" : "canopy-dark");
     add_css_class(dark ? "canopy-dark" : "canopy-light");
     window_manager_.set_dark_theme(dark);

@@ -40,6 +40,7 @@ private:
     void shutdown();
     AppSettings settings_;
     Glib::RefPtr<Gdk::Display> css_display_;
+    Glib::RefPtr<Gtk::CssProvider> theme_css_ = Gtk::CssProvider::create();
     Glib::RefPtr<Gtk::CssProvider> css_ = Gtk::CssProvider::create();
     std::shared_ptr<CanopySession> session_;
     WindowManager window_manager_;

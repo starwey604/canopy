@@ -31,14 +31,17 @@ int main() try {
         CHECK(theme->has_icon(std::string("canopy-") + name + "-symbolic"));
     CHECK(g_resources_get_info("/org/wispcan/canopy/profiles/damiao_dm4310.json",
                                G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr, nullptr, nullptr));
-    auto css = Gtk::CssProvider::create();
-    bool parsed = true;
-    css->signal_parsing_error().connect([&](const auto&, const Glib::Error& error) {
-        std::cerr << error.what() << '\n';
-        parsed = false;
-    });
-    css->load_from_resource("/org/wispcan/canopy/style.css");
-    CHECK(parsed);
+    for (auto res : {"/org/wispcan/canopy/theme-light.css", "/org/wispcan/canopy/theme-dark.css",
+                     "/org/wispcan/canopy/style.css"}) {
+        auto css = Gtk::CssProvider::create();
+        bool parsed = true;
+        css->signal_parsing_error().connect([&](const auto&, const Glib::Error& error) {
+            std::cerr << res << ": " << error.what() << '\n';
+            parsed = false;
+        });
+        css->load_from_resource(res);
+        CHECK(parsed);
+    }
 
     auto settings = window.get_settings();
 #if GTKMM_CHECK_VERSION(4, 20, 0)
